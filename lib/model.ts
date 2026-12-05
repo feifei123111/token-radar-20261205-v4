@@ -155,55 +155,58 @@ export function riskBandOf(score: number): RiskBand {
  * evidence its sector multiple rests on. Every part is always present, even at zero points, so
  * the drawer can show the whole audit and a zero is a checked zero, not a missing check.
  */
-export function riskOf(p: SnapshotProtocol, age: number | null, sectorComps: number): RiskScore {
-  const parts: RiskPart[] = [];
-  const tvlText = p.tvl_usd >= 1_000_000_000 ? `$${(p.tvl_usd / 1e9).toFixed(2)}B` : `$${(p.tvl_usd / 1e6).toFixed(1)}M`;
-  if (p.chains.length <= 1) {
-    parts.push({
-      label: 'Chain spread',
-      points: RISK.single_chain,
-      detail: p.chains.length === 1 ? `runs on ${p.chains[0]} only — one chain's outage is the whole protocol` : 'runs on no chain the snapshot names',
-    });
-  } else if (p.chains.length === 2) {
-    parts.push({ label: 'Chain spread', points: RISK.two_chains, detail: `runs on ${p.chains[0]} and ${p.chains[1]} only` });
-  } else {
-    parts.push({ label: 'Chain spread', points: 0, detail: `spread across ${p.chains.length} chains` });
-  }
+/** A TVL figure the way the drawer prints it: billions to two decimals, millions to one. */
+function tvlTextOf(tvl: number): string {
+  return tvl >= 1_000_000_000 ? `$${(tvl / 1e9).toFixed(2)}B` : `$${(tvl / 1e6).toFixed(1)}M`;
+}
+
+/** Risk part 1 of 5: how many chains carry the protocol — one chain is one point of failure. */
+function chainSpreadPart(p: SnapshotProtocol): RiskPart {
+  const n = p.chains.length;
+  if (n === 0) return { label: 'Chain spread', points: RISK.single_chain, detail: 'runs on no chain the snapshot names' };
+  if (n === 1) return { label: 'Chain spread', points: RISK.single_chain, detail: `runs on ${p.chains[0]} only — one chain's outage is the whole protocol` };
+  if (n === 2) return { label: 'Chain spread', points: RISK.two_chains, detail: `runs on ${p.chains[0]} and ${p.chains[1]} only` };
+  return { label: 'Chain spread', points: 0, detail: `spread across ${n} chains` };
+}
+
+/** Risk part 2 of 5: the week's TVL move, capped — or its absence, which is itself a signal. */
+function weekMovePart(p: SnapshotProtocol): RiskPart {
   if (p.change_7d === null) {
-    parts.push({ label: '7-day move', points: RISK.volatility_unknown, detail: 'the snapshot reports no 7-day TVL change' });
-  } else {
-    const move = Math.min(Math.abs(p.change_7d), RISK.volatility_cap);
-    parts.push({
-      label: '7-day move',
-      points: Math.round(move * RISK.volatility_per_point),
-      detail: `TVL moved ${p.change_7d > 0 ? '+' : ''}${p.change_7d.toFixed(1)}% in seven days${Math.abs(p.change_7d) > RISK.volatility_cap ? ` (counted at ${RISK.volatility_cap}%)` : ''}`,
-    });
+    return { label: '7-day move', points: RISK.volatility_unknown, detail: 'the snapshot reports no 7-day TVL change' };
   }
-  if (p.tvl_usd < 10_000_000) {
-    parts.push({ label: 'TVL depth', points: RISK.tvl_under_10m, detail: `TVL ${tvlText} — under $10M, a thin book` });
-  } else if (p.tvl_usd < 25_000_000) {
-    parts.push({ label: 'TVL depth', points: RISK.tvl_under_25m, detail: `TVL ${tvlText} — under $25M` });
-  } else if (p.tvl_usd < 50_000_000) {
-    parts.push({ label: 'TVL depth', points: RISK.tvl_under_50m, detail: `TVL ${tvlText} — below the $50M watchlist floor` });
-  } else {
-    parts.push({ label: 'TVL depth', points: 0, detail: `TVL ${tvlText} — at or above the $50M watchlist floor` });
-  }
-  if (age === null) {
-    parts.push({ label: 'Track record', points: RISK.age_unknown, detail: 'no listing date in the snapshot — age unknown' });
-  } else if (age < 90) {
-    parts.push({ label: 'Track record', points: RISK.age_under_90d, detail: `listed ${age} days ago — under 90 days with no token` });
-  } else if (age < 180) {
-    parts.push({ label: 'Track record', points: RISK.age_under_180d, detail: `listed ${age} days ago — under 180 days with no token` });
-  } else {
-    parts.push({ label: 'Track record', points: 0, detail: `listed ${age} days ago` });
-  }
-  if (sectorComps === 0) {
-    parts.push({ label: 'Sector evidence', points: RISK.comps_none, detail: 'no listed comp in its category — the market median stood in' });
-  } else if (sectorComps === 1) {
-    parts.push({ label: 'Sector evidence', points: RISK.comps_one, detail: 'a single listed comp carries the sector multiple' });
-  } else {
-    parts.push({ label: 'Sector evidence', points: 0, detail: `${sectorComps} listed comps carry the sector multiple` });
-  }
+  const change = p.change_7d;
+  const counted = Math.min(Math.abs(change), RISK.volatility_cap);
+  const capped = Math.abs(change) > RISK.volatility_cap ? ` (counted at ${RISK.volatility_cap}%)` : '';
+  const detail = `TVL moved ${change > 0 ? '+' : ''}${change.toFixed(1)}% in seven days${capped}`;
+  return { label: '7-day move', points: Math.round(counted * RISK.volatility_per_point), detail };
+}
+
+/** Risk part 3 of 5: TVL depth against the $50M watchlist floor, in three steps under it. */
+function tvlDepthPart(p: SnapshotProtocol): RiskPart {
+  const text = tvlTextOf(p.tvl_usd);
+  if (p.tvl_usd < 10_000_000) return { label: 'TVL depth', points: RISK.tvl_under_10m, detail: `TVL ${text} — under $10M, a thin book` };
+  if (p.tvl_usd < 25_000_000) return { label: 'TVL depth', points: RISK.tvl_under_25m, detail: `TVL ${text} — under $25M` };
+  if (p.tvl_usd < 50_000_000) return { label: 'TVL depth', points: RISK.tvl_under_50m, detail: `TVL ${text} — below the $50M watchlist floor` };
+  return { label: 'TVL depth', points: 0, detail: `TVL ${text} — at or above the $50M watchlist floor` };
+}
+
+/** Risk part 4 of 5: the track record — no listing date at all, then the 90- and 180-day steps. */
+function trackRecordPart(age: number | null): RiskPart {
+  if (age === null) return { label: 'Track record', points: RISK.age_unknown, detail: 'no listing date in the snapshot — age unknown' };
+  if (age < 90) return { label: 'Track record', points: RISK.age_under_90d, detail: `listed ${age} days ago — under 90 days with no token` };
+  if (age < 180) return { label: 'Track record', points: RISK.age_under_180d, detail: `listed ${age} days ago — under 180 days with no token` };
+  return { label: 'Track record', points: 0, detail: `listed ${age} days ago` };
+}
+
+/** Risk part 5 of 5: how much listed evidence the sector multiple rests on. */
+function sectorEvidencePart(sectorComps: number): RiskPart {
+  if (sectorComps === 0) return { label: 'Sector evidence', points: RISK.comps_none, detail: 'no listed comp in its category — the market median stood in' };
+  if (sectorComps === 1) return { label: 'Sector evidence', points: RISK.comps_one, detail: 'a single listed comp carries the sector multiple' };
+  return { label: 'Sector evidence', points: 0, detail: `${sectorComps} listed comps carry the sector multiple` };
+}
+
+export function riskOf(p: SnapshotProtocol, age: number | null, sectorComps: number): RiskScore {
+  const parts = [chainSpreadPart(p), weekMovePart(p), tvlDepthPart(p), trackRecordPart(age), sectorEvidencePart(sectorComps)];
   const score = Math.min(100, parts.reduce((n, part) => n + part.points, 0));
   return { score, band: riskBandOf(score), parts };
 }
@@ -863,6 +866,37 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   return { board, radar };
 }
 
+/** A finite number field, or null when the record carries anything else. */
+function numberOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+/** A string field, or null when the record carries anything else. */
+function stringOrNull(v: unknown): string | null {
+  return typeof v === 'string' ? v : null;
+}
+
+/** One protocol record out of the snapshot, with every optional field normalised to null. */
+function toProtocol(v: unknown, i: number): SnapshotProtocol {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new SnapshotError(`snapshot.json's protocol ${i} is not an object`);
+  const p = v as Record<string, unknown>;
+  if (typeof p.slug !== 'string' || typeof p.name !== 'string' || typeof p.tvl_usd !== 'number' || !Number.isFinite(p.tvl_usd)) {
+    throw new SnapshotError(`snapshot.json's protocol ${i} lacks a slug, a name or a TVL`);
+  }
+  return {
+    slug: p.slug,
+    name: p.name,
+    category: stringOrNull(p.category),
+    chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
+    tvl_usd: p.tvl_usd,
+    change_7d: numberOrNull(p.change_7d),
+    mcap_usd: numberOrNull(p.mcap_usd),
+    listed_at: stringOrNull(p.listed_at),
+    gecko_id: stringOrNull(p.gecko_id),
+    symbol: stringOrNull(p.symbol),
+  };
+}
+
 /** The snapshot out of a file's text, refused unless it is the shape the model scores. */
 export function parseSnapshot(text: string): Snapshot {
   let raw: unknown;
@@ -878,25 +912,7 @@ export function parseSnapshot(text: string): Snapshot {
   if (typeof o.floor_usd !== 'number' || !Number.isSafeInteger(o.floor_usd) || o.floor_usd <= 0) throw new SnapshotError('snapshot.json has no floor_usd');
   if (!Array.isArray(o.protocols)) throw new SnapshotError('snapshot.json has no protocols array');
   if (!Array.isArray(o.watchlist) || o.watchlist.some((s) => typeof s !== 'string')) throw new SnapshotError('snapshot.json has no watchlist of slugs');
-  const protocols = o.protocols.map((v, i) => {
-    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new SnapshotError(`snapshot.json's protocol ${i} is not an object`);
-    const p = v as Record<string, unknown>;
-    if (typeof p.slug !== 'string' || typeof p.name !== 'string' || typeof p.tvl_usd !== 'number' || !Number.isFinite(p.tvl_usd)) {
-      throw new SnapshotError(`snapshot.json's protocol ${i} lacks a slug, a name or a TVL`);
-    }
-    return {
-      slug: p.slug,
-      name: p.name,
-      category: typeof p.category === 'string' ? p.category : null,
-      chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
-      tvl_usd: p.tvl_usd,
-      change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
-      mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
-      listed_at: typeof p.listed_at === 'string' ? p.listed_at : null,
-      gecko_id: typeof p.gecko_id === 'string' ? p.gecko_id : null,
-      symbol: typeof p.symbol === 'string' ? p.symbol : null,
-    };
-  });
+  const protocols = o.protocols.map((v, i) => toProtocol(v, i));
   return {
     as_of: o.as_of,
     source: o.source,
