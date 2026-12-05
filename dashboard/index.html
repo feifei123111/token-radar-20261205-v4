@@ -45,6 +45,7 @@
   <div id="sector-table"></div>
   <p class="econ-note"><b>Farm economics.</b> Every row carries its plan's budget, computed from the same record as its steps: capital from the protocol's TVL band, a holding window from its age, and the network fees of every action the plan asks for — setup, the core and depth actions, one qualifying action a week, and the exit — priced by the protocol's cheapest chain's fee class (Ethereum mainnet about $10 an action, Solana under $0.10, the low-fee chains about $1, anything else about $2). A protocol on Ethereum and Base is farmed on Base. Sort the board by <b>Farm fees</b> to read the board cheapest-first; open a protocol to see its budget beside its plan.</p>
   <p class="econ-note"><b>Backtest.</b> The page carries the model with it: it recomputes every row's implied value from the snapshot figures in data.js and compares it with board.json, and the detail view prints the verdict for the row you open — the green line under the factor bars. A page that disagrees with its own board says so instead of hiding it.</p>
+  <p class="econ-note" id="backtest-note"></p>
 </details>
 
 <section class="controls" aria-label="Board controls">
@@ -63,6 +64,8 @@
 </section>
 
 <main id="board" aria-live="polite"></main>
+
+<section id="validation" hidden aria-label="Model validation and listed benchmarks"></section>
 
 <footer class="foot" id="foot"></footer>
 

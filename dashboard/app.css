@@ -53,8 +53,10 @@ button { cursor: pointer; }
 .method-lede { color: var(--muted); margin-top: 10px; max-width: 92ch; font-size: 14px; }
 
 /* KPI strip */
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); margin: 0; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr) 1.35fr; gap: 1px; background: var(--line); border: 1px solid var(--line); margin: 0; }
 .kpis div { background: var(--panel); padding: 5px 16px 5px; }
+.kpis .mixbar { background: none; padding: 0; margin-top: 3px; line-height: 0; }
+.kpis .mixlegend { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 4px; white-space: nowrap; }
 .kpis dt { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; color: var(--faint); text-transform: uppercase; }
 .kpis dd { margin: 1px 0 0; font-family: var(--mono); font-size: 18px; color: var(--ink); }
 
@@ -175,6 +177,32 @@ ol.plan li.step-card { background: linear-gradient(180deg, var(--panel-2), var(-
 
 .foot { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 16px; color: var(--faint); font-size: 13px; max-width: 92ch; }
 .foot b { color: var(--muted); font-weight: 600; }
+
+/* validation view (#validation=1): the board, controls, method panel and footer step
+   aside and one evidence screen takes their place under the same header strip. */
+body.validate .method, body.validate .controls, body.validate #board, body.validate .foot, body.validate .formula { display: none; }
+#validation { margin-top: 2px; }
+.val-head { display: flex; align-items: baseline; gap: 16px; padding: 2px 0 8px; }
+.val-head h2 { font-size: 19px; }
+.val-chip { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--teal); border: 1px solid rgba(47, 214, 181, 0.4); background: rgba(47, 214, 181, 0.06); padding: 3px 9px; white-space: nowrap; }
+.val-grid { display: grid; grid-template-columns: 560px 1fr; gap: 12px; }
+.val-panel { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line); padding: 10px 14px 9px; margin-top: 10px; }
+.val-grid .val-panel { margin-top: 0; }
+.val-panel h3 { font-size: 12.5px; font-family: var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink); margin-bottom: 7px; }
+.val-text { color: var(--muted); font-size: 12.8px; line-height: 1.5; }
+.val-note { color: var(--faint); font-size: 12px; line-height: 1.45; margin-top: 7px; font-family: var(--mono); }
+.val-table { width: 100%; border-collapse: collapse; font-size: 12.8px; margin-top: 9px; }
+.val-table th, .val-table td { text-align: left; padding: 2.5px 6px; border-bottom: 1px solid var(--line); }
+.val-table th { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: var(--faint); text-transform: uppercase; white-space: nowrap; }
+.val-table td.num, .val-table th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.val-chart { margin-top: 2px; }
+.val-chart .sv-label { font-family: var(--mono); font-size: 9.5px; fill: var(--muted); }
+.val-chart .sv-val { font-family: var(--mono); font-size: 9.5px; fill: var(--ink); }
+.val-live-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+.val-live table.board th { position: static; padding: 2.5px 10px; }
+.val-live table.board td { padding: 1.5px 10px; cursor: default; }
+.val-live table.board .pname { font-size: 13.5px; }
+.val-live table.board .num { font-size: 13px; }
 
 @media (max-width: 1080px) {
   .factors { grid-template-columns: repeat(2, 1fr); }

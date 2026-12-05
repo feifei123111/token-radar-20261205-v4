@@ -63,7 +63,7 @@
   }
 
   // ---------- state, deep-linked through the hash: #seg=watch&cat=Lending&tier=PRIME&p=<slug>
-  var state = { seg: 'board', q: '', cat: '', chain: '', tier: '', risk: '', sort: 'rank', dir: 1, selected: null, plan: false };
+  var state = { seg: 'board', q: '', cat: '', chain: '', tier: '', risk: '', sort: 'rank', dir: 1, selected: null, plan: false, validation: false };
   function readHash() {
     var h = new URLSearchParams(location.hash.replace(/^#/, ''));
     if (h.get('seg')) state.seg = h.get('seg');
@@ -74,6 +74,7 @@
     if (h.get('risk') !== null) state.risk = h.get('risk');
     if (h.get('p')) state.selected = h.get('p');
     if (h.get('plan')) state.plan = h.get('plan') === '1';
+    if (h.get('validation')) state.validation = h.get('validation') === '1';
   }
   function writeHash() {
     var h = new URLSearchParams();
@@ -104,6 +105,27 @@
   ].forEach(function (pair) {
     stats.appendChild(el('div', null, el('dt', { text: pair[0] }), el('dd', { text: String(pair[1]) })));
   });
+  // The strip's fifth cell is a chart, not a number: the board's risk mix as one stacked
+  // bar, drawn as inline SVG from the rows themselves — LOW, MODERATE and HIGH in the
+  // board's own colours, widths in proportion, counts spelled out under it.
+  (function () {
+    var mix = { LOW: 0, MODERATE: 0, HIGH: 0 };
+    DATA.rows.forEach(function (r) { mix[r.risk.band] += 1; });
+    var total = DATA.rows.length;
+    var colors = { LOW: '#2fd6b5', MODERATE: '#ffb454', HIGH: '#ff6f61' };
+    var x = 0, rects = '';
+    ['LOW', 'MODERATE', 'HIGH'].forEach(function (band) {
+      var w = (mix[band] / total) * 260;
+      if (w > 0) rects += '<rect x="' + x.toFixed(1) + '" y="0" width="' + Math.max(0, w - 1).toFixed(1) + '" height="12" fill="' + colors[band] + '"/>';
+      x += w;
+    });
+    var bar = el('div', { 'class': 'mixbar' });
+    bar.innerHTML = '<svg viewBox="0 0 260 12" width="100%" height="12" preserveAspectRatio="none" role="img" aria-label="Risk mix bar">' + rects + '</svg>';
+    var cell = el('div', { 'class': 'mixcell' },
+      el('dt', { text: 'Risk mix · ' + total + ' rows' }), bar,
+      el('p', { 'class': 'mixlegend', text: mix.LOW + ' low · ' + mix.MODERATE + ' moderate · ' + mix.HIGH + ' high' }));
+    stats.appendChild(cell);
+  })();
   var st = el('table');
   var stHead = el('tr', null,
     el('th', { text: 'Category' }), el('th', { 'class': 'num', text: 'Multiple' }),
@@ -123,6 +145,21 @@
     el('td', { 'class': 'num', text: 'all' }), el('td', { text: '—' })));
   st.appendChild(stBody);
   document.getElementById('sector-table').appendChild(st);
+  // The method panel's backtest line, filled from the model's own dual-split run in data.js:
+  // each half of the listed comps priced the other half, out of sample.
+  (function () {
+    var note = document.getElementById('backtest-note');
+    if (!note || !DATA.backtest) return;
+    var b = DATA.backtest, p = b.pooled;
+    note.innerHTML = '<b>Backtest — dual split.</b> The ' + b.comps + ' listed protocols that carry a usable ' +
+      'market-cap-to-TVL ratio are halved inside each category; each half’s sector multiples are read on their own ' +
+      'and then price the other half’s protocols from TVL alone, no protocol ever priced by a multiple it helped set. ' +
+      'Pooled over both directions the median pricing error is ' + p.median_error_pct + '% and ' + p.within_2x_pct + '% of ' +
+      'held-out prices land within a factor of two of the market’s own figure — and the same test run in-sample reads ' +
+      b.in_sample.median_error_pct + '% and ' + b.in_sample.within_2x_pct + '%. The split costs the multiples almost ' +
+      'nothing: they are a category’s stable centre, not a fit to the comps. ' + p.below_pct + '% of held-out protocols ' +
+      'trade below the multiple they were priced with — a median behaving like a median.';
+  })();
   document.getElementById('foot').innerHTML =
     '<b>Method.</b> Built from the sealed snapshot named in data.js (' + DATA.source + '), ' +
     DATA.counts.protocols + ' protocols at or above $5M of TVL. “Pre-token” means the snapshot records no token for the protocol — ' +
@@ -182,7 +219,10 @@
     risk: function (a, b) { return a.risk.score - b.risk.score; },
     fees: function (a, b) { return a.farm.fees_usd - b.farm.fees_usd; },
   };
-  function fmtFees(n) { return n < 1 ? '$' + n.toFixed(2) : '$' + Math.round(n); }
+  // One fee figure, one spelling everywhere — the board column, the drawer's budget total
+  // and the plan's own first step all read it from here or from the model's feeText, which
+  // follows the same rule: whole dollars plain, a fractional fee exact to the cent.
+  function fmtFees(n) { return Number.isInteger(n) ? '$' + n : '$' + n.toFixed(2); }
 
   var board = document.getElementById('board');
   var showing = document.getElementById('showing');
@@ -374,6 +414,102 @@
   scrim.addEventListener('click', closeDetail);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
 
+  // ---------- the validation view (#validation=1): one screen that carries the model's
+  // evidence — the dual-split backtest, the sector multiples drawn as a chart with the
+  // listed comps that set them, and the Already live set at the market's own numbers.
+  // Everything renders from data.js; nothing here is a mock.
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function sectorChartSvg() {
+    var sectors = DATA.sectors;
+    var max = Math.max.apply(null, sectors.map(function (s) { return s.multiple; }));
+    var colRows = Math.ceil(sectors.length / 2);
+    var rowH = 12, colW = 330, labelW = 126, barMax = 108;
+    var parts = [];
+    sectors.forEach(function (s, i) {
+      var col = i < colRows ? 0 : 1;
+      var row = i < colRows ? i : i - colRows;
+      var x0 = col * colW, y = row * rowH;
+      var w = Math.max(1.5, (s.multiple / max) * barMax);
+      var name = s.category.length > 21 ? s.category.slice(0, 20) + '…' : s.category;
+      parts.push('<text class="sv-label" x="' + x0 + '" y="' + (y + 9) + '">' + esc(name) + '</text>');
+      parts.push('<rect x="' + (x0 + labelW) + '" y="' + (y + 2) + '" width="' + w.toFixed(1) + '" height="7" fill="' + (s.comps < 3 ? '#8494a9' : '#ffb454') + '"/>');
+      parts.push('<text class="sv-val" x="' + (x0 + labelW + w + 5) + '" y="' + (y + 9) + '">' + s.multiple.toFixed(2) + '× · ' + s.comps + '</text>');
+    });
+    var h = colRows * rowH;
+    return '<svg viewBox="0 0 ' + (colW * 2) + ' ' + h + '" width="100%" height="' + h + '" role="img" aria-label="Sector multiples bar chart">' + parts.join('') + '</svg>';
+  }
+  function showValidation() {
+    var section = document.getElementById('validation');
+    if (!section || !DATA.backtest) return;
+    document.body.classList.add('validate');
+    var b = DATA.backtest;
+    var agree = 0;
+    DATA.rows.forEach(function (r) { if (impliedOf(r) === r.implied_value_usd) agree += 1; });
+    var head = el('div', { 'class': 'val-head' },
+      el('h2', { text: 'Model validation & listed benchmarks' }),
+      el('span', { 'class': 'val-chip', text: '✓ page recompute: ' + agree + ' / ' + DATA.rows.length + ' board rows agree with board.json' }));
+    section.appendChild(head);
+    var grid = el('div', { 'class': 'val-grid' });
+    var method = el('div', { 'class': 'val-panel' },
+      el('h3', { text: 'Method & backtest — the dual split' }),
+      el('p', { 'class': 'val-text', text: 'Implied value = TVL × sector multiple × momentum × endurance × reach. Only the multiple can be graded against reality, so it is graded out of sample: the ' + b.comps + ' listed protocols (of ' + b.listed + ' listed) with a usable cap-to-TVL ratio are halved inside each category, each half priced with multiples read from the other half alone.' }));
+    var bt = el('table', { 'class': 'val-table' });
+    bt.appendChild(el('thead', null, el('tr', null,
+      el('th', { text: 'Multiples read from' }), el('th', { 'class': 'num', text: 'Tested' }),
+      el('th', { 'class': 'num', text: 'Median error' }), el('th', { 'class': 'num', text: 'Within 2×' }),
+      el('th', { 'class': 'num', text: 'Below the multiple' }))));
+    var btBody = el('tbody');
+    [['Half A (' + b.a_to_b.train + ' comps)', b.a_to_b], ['Half B (' + b.b_to_a.train + ' comps)', b.b_to_a], ['Both directions pooled', b.pooled]].forEach(function (pair) {
+      var s = pair[1];
+      btBody.appendChild(el('tr', null,
+        el('td', { text: pair[0] }), el('td', { 'class': 'num', text: String(s.tested) }),
+        el('td', { 'class': 'num', text: s.median_error_pct + '%' }),
+        el('td', { 'class': 'num', text: s.within_2x_pct + '%' }),
+        el('td', { 'class': 'num', text: s.below_pct + '%' })));
+    });
+    bt.appendChild(btBody);
+    method.appendChild(bt);
+    method.appendChild(el('p', { 'class': 'val-note', text: '“Below the multiple” is the calibration check — a median should leave about half of a held-out half below itself, and it does. In-sample the same test reads ' + b.in_sample.median_error_pct + '% / ' + b.in_sample.within_2x_pct + '%: half the evidence costs the centre almost nothing. Rank correlation with the market’s caps: ' + b.pooled.spearman.toFixed(2) + '. The other three factors are stated constants, not fitted.' }));
+    grid.appendChild(method);
+    var sectorsPanel = el('div', { 'class': 'val-panel' },
+      el('h3', { text: 'Sector multiples — read from ' + b.comps + ' listed comps' }));
+    var chart = el('div', { 'class': 'val-chart' });
+    chart.innerHTML = sectorChartSvg();
+    sectorsPanel.appendChild(chart);
+    sectorsPanel.appendChild(el('p', { 'class': 'val-note', text: 'Each bar is one category’s multiple (×) and the listed comps it was read from. Grey bars rest on fewer than three comps and are shrunk hardest toward the market median, ' + DATA.global_multiple.toFixed(2) + '×. The other ' + (b.listed - b.comps) + ' listed protocols carry no usable ratio and are never used as pricing evidence.' }));
+    grid.appendChild(sectorsPanel);
+    section.appendChild(grid);
+    var livePanel = el('div', { 'class': 'val-panel val-live' },
+      el('h3', { text: 'Already live — the market’s own numbers, never the model’s' }));
+    var liveGrid = el('div', { 'class': 'val-live-grid' });
+    [0, 5].forEach(function (from) {
+      var lt = el('table', { 'class': 'board' });
+      lt.appendChild(el('thead', null, el('tr', null,
+        el('th', { text: '#' }), el('th', { text: 'Protocol' }), el('th', { text: 'Symbol' }),
+        el('th', { 'class': 'num', text: 'Market cap (actual)' }), el('th', { 'class': 'num', text: 'TVL' }),
+        el('th', { 'class': 'num', text: '7d' }))));
+      var ltBody = el('tbody');
+      DATA.live.slice(from, from + 5).forEach(function (r, j) {
+        ltBody.appendChild(el('tr', null,
+          el('td', { 'class': 'rank', text: String(from + j + 1) }),
+          el('td', null, el('span', { 'class': 'pname', text: r.name })),
+          el('td', { 'class': 'num', text: r.symbol || '—' }),
+          el('td', { 'class': 'num implied', text: fmtUsd(r.mcap_usd) }),
+          el('td', { 'class': 'num', text: fmtUsd(r.tvl_usd) }),
+          el('td', { 'class': 'num ' + pctClass(r.change_7d), text: fmtPct(r.change_7d) })));
+      });
+      lt.appendChild(ltBody);
+      liveGrid.appendChild(lt);
+    });
+    livePanel.appendChild(liveGrid);
+    livePanel.appendChild(el('p', { 'class': 'val-note', text: 'The ten largest of the ' + DATA.counts.live + ' listed protocols the page sets apart. A protocol with a token is shown at the market’s own market cap and is never ranked with the ' + DATA.counts.ranked + ' pre-token protocols the model prices — the two sets share no table and no number.' }));
+    section.appendChild(livePanel);
+    section.hidden = false;
+  }
+
   render();
   if (state.selected) openDetail(state.selected);
+  if (state.validation) showValidation();
 })();

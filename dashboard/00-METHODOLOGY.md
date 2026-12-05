@@ -1,0 +1,28 @@
+# Nightwatch Radar — methodology in one page
+
+198 pre-token protocols ranked by implied value (what each token would be worth at its sector's price), with risk scores and costed farm plans. The 416 listed protocols are never ranked — they are the pricing evidence, shown apart at market caps.
+
+## Value model
+
+implied = TVL × sector multiple × momentum × endurance × reach (whole dollars, ≥ $1).
+
+- Sector multiple: median market-cap ÷ TVL of the category's listed protocols; ratios winsorized to [0.01, 2.0], the median shrunk toward the market median with six phantom peers, clamped to [0.06, 1.00]; no comp → market median.
+- Momentum: 1 + 0.30 · tanh(7-day TVL change ÷ 40) — at most ±30% from one week; unreported scores 0%.
+- Endurance: 0.72 → 1.20 on a log curve over 1,825 tokenless days; unknown date → the snapshot's median age.
+- Reach: +1% per extra chain, capped at +12%.
+
+## Backtest (dual split, out of sample)
+
+The 128 listed protocols with a usable cap-to-TVL ratio are halved inside each category (62 / 66); each half's multiples price the other half from TVL alone — no comp is priced by a multiple it helped set. Pooled: median error 90.5% of the real cap; 24% within a factor of two; 55% of held-out protocols below their pricing multiple; rank correlation 0.40. In-sample: 84.2% / 27% — half the evidence costs the centre almost nothing: the multiples are stable, not fitted.
+
+## Risk score (0–100; never moves the ranking)
+
+Five parts from the snapshot record: chain spread (1 chain +20, 2 +8); 7-day move (|change| × 0.3 capped at 100%, +12 unreported); TVL depth (<$10M +15, <$25M +10, <$50M +5); track record (no date +8, <90d +8, <180d +4); sector evidence (0 comps +7, 1 comp +3). Bands: <30 LOW, 30–54 MODERATE, 55+ HIGH; all five shown per row.
+
+## Farm fees
+
+Plans run on the protocol's cheapest chain by fee class (Ethereum ≈ $10, Solana < $0.10, low-fee chains ≈ $1, others ≈ $2 per action) — a protocol on Ethereum and Base farms on Base: the same action at ~$1, not $10. Fees = (7 fixed actions + one a week across the hold) × the farm chain's price; capital by TVL band ($50/$100/$150/$250), hold by age band (30–90 days); splits sum to the capital exactly ($250 at 60/40 = $150 + $100). Board total $7,777.80 over 198 plans. One spelling everywhere: whole dollars plain, cents exact ($1.40, never $1 in one place and $1.4 in another).
+
+## Self-validation
+
+The page restates the formula in code and recomputes each row's implied value from data.js against board.json — 198 of 198 agree, and a disagreeing row says so in its detail view. The build refuses a board unless the watchlist is covered 40/40, ranks run 1..n in non-increasing implied order, each risk score equals the sum of its parts, budgets are positive, plans carry 3–12 steps of 20–600 chars.

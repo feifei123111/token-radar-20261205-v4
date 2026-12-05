@@ -340,6 +340,7 @@ export interface RadarData {
   sectors: SectorInfo[];
   rows: RadarRow[];
   live: LiveRow[];
+  backtest: BacktestInfo;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -440,6 +441,134 @@ export function sectorMultiples(snapshot: Snapshot): SectorTable {
     byCategory.set(category, { category, multiple: boundedMultiple(shrunk), comps: ratios.length });
   }
   return { global: boundedMultiple(globalRaw), byCategory };
+}
+
+/** One direction of the dual-split backtest, or both pooled: what the multiples were read from, what they were tested on, and how the tested prices behaved. */
+export interface BacktestSplit {
+  /** How many listed comps the multiples were read from. */
+  train: number;
+  /** How many held-out listed protocols were priced and checked. */
+  tested: number;
+  /** The median absolute pricing error on the held-out half, in percent of the real market cap. */
+  median_error_pct: number;
+  /** The share of held-out prices that landed within a factor of two of the real market cap, in percent. */
+  within_2x_pct: number;
+  /** The share of held-out comps whose own ratio sits at or below the multiple they were priced with, in percent — a median behaving like a median reads about 50. */
+  below_pct: number;
+  /** The rank correlation (Spearman) between the prices this direction gave and the market's own caps. */
+  spearman: number;
+}
+
+/** The model's out-of-sample check on itself, run on the snapshot's listed protocols. */
+export interface BacktestInfo {
+  /** The listed protocols that carry a usable market-cap-to-TVL ratio — the whole evidence base. */
+  comps: number;
+  /** Every listed protocol in the snapshot, evidence or not. */
+  listed: number;
+  a_to_b: BacktestSplit;
+  b_to_a: BacktestSplit;
+  pooled: BacktestSplit;
+  /** The same pricing test run in-sample — every comp priced by the full table it helped set — kept only as the scale the split is read against. */
+  in_sample: { median_error_pct: number; within_2x_pct: number };
+}
+
+/** One priced protocol of a backtest direction: what the model said, what the market said, and the multiple it was priced with. */
+interface PricedComp {
+  predicted: number;
+  actual: number;
+  multiple: number;
+  ownRatio: number;
+}
+
+/** Price one set of protocols from a multiple table read off another set: the backtest's one move. */
+function priceComps(table: SectorTable, test: SnapshotProtocol[]): PricedComp[] {
+  return test.map((p) => {
+    const multiple = (p.category !== null ? table.byCategory.get(p.category)?.multiple : undefined) ?? table.global;
+    return { predicted: p.tvl_usd * multiple, actual: p.mcap_usd!, multiple, ownRatio: clampedRatio(p)! };
+  });
+}
+
+/** Spearman's rank correlation between two equal-length series, ties sharing their average rank. */
+function spearman(xs: number[], ys: number[]): number {
+  const ranks = (v: number[]): number[] => {
+    const order = v.map((n, i) => ({ n, i })).sort((a, b) => a.n - b.n);
+    const out = new Array<number>(v.length);
+    for (let k = 0; k < order.length; k++) {
+      let j = k;
+      while (j + 1 < order.length && order[j + 1]!.n === order[k]!.n) j++;
+      const avg = (k + j) / 2 + 1;
+      for (let m = k; m <= j; m++) out[order[m]!.i] = avg;
+      k = j;
+    }
+    return out;
+  };
+  const rx = ranks(xs);
+  const ry = ranks(ys);
+  const n = xs.length;
+  const mx = rx.reduce((a, b) => a + b, 0) / n;
+  const my = ry.reduce((a, b) => a + b, 0) / n;
+  let cov = 0;
+  let vx = 0;
+  let vy = 0;
+  for (let i = 0; i < n; i++) {
+    cov += (rx[i]! - mx) * (ry[i]! - my);
+    vx += (rx[i]! - mx) ** 2;
+    vy += (ry[i]! - my) ** 2;
+  }
+  return Math.round((cov / Math.sqrt(vx * vy)) * 100) / 100;
+}
+
+/** A BacktestSplit out of the protocols one direction priced. */
+function summariseSplit(train: number, priced: PricedComp[]): BacktestSplit {
+  const apes = priced.map((c) => Math.abs(c.predicted - c.actual) / c.actual);
+  const within2x = priced.filter((c) => c.predicted / c.actual >= 0.5 && c.predicted / c.actual <= 2).length;
+  const below = priced.filter((c) => c.ownRatio <= c.multiple).length;
+  return {
+    train,
+    tested: priced.length,
+    median_error_pct: Math.round(median(apes) * 1000) / 10,
+    within_2x_pct: Math.round((within2x / priced.length) * 100),
+    below_pct: Math.round((below / priced.length) * 100),
+    spearman: spearman(priced.map((c) => c.predicted), priced.map((c) => c.actual)),
+  };
+}
+
+/**
+ * The dual-split backtest: the listed comps are halved within each category (slugs alternate,
+ * the starting half alternating by category so the halves come out even, so the split is fixed
+ * by the snapshot alone), each half's sector multiples are read with the model's own pipeline,
+ * and every protocol in the other half is priced from its TVL and checked against the market
+ * cap the market actually gave it. No comp is ever priced by a multiple it helped set. What
+ * the split can grade is the model's one priced step — the multiple as a category's centre:
+ * whether that centre is calibrated (about half of each held-out half trades below it) and
+ * whether it survives being read from half the evidence (its errors barely move against the
+ * in-sample run, where every comp is priced by the table it helped set).
+ */
+export function backtestOf(snapshot: Snapshot): BacktestInfo {
+  const comps = snapshot.protocols.filter((p) => p.category !== null && clampedRatio(p) !== null);
+  const byCategory = new Map<string, SnapshotProtocol[]>();
+  for (const p of comps) {
+    const list = byCategory.get(p.category!) ?? [];
+    list.push(p);
+    byCategory.set(p.category!, list);
+  }
+  const halfA: SnapshotProtocol[] = [];
+  const halfB: SnapshotProtocol[] = [];
+  [...byCategory.keys()].sort(bySlugAsc).forEach((category, j) => {
+    const list = [...byCategory.get(category)!].sort((a, b) => bySlugAsc(a.slug, b.slug));
+    list.forEach((p, i) => ((i + j) % 2 === 0 ? halfA : halfB).push(p));
+  });
+  const ab = priceComps(sectorMultiples({ ...snapshot, protocols: halfA }), halfB);
+  const ba = priceComps(sectorMultiples({ ...snapshot, protocols: halfB }), halfA);
+  const inSample = summariseSplit(comps.length, priceComps(sectorMultiples(snapshot), comps));
+  return {
+    comps: comps.length,
+    listed: snapshot.protocols.filter((p) => !isPreToken(p)).length,
+    a_to_b: summariseSplit(halfA.length, ab),
+    b_to_a: summariseSplit(halfB.length, ba),
+    pooled: summariseSplit(comps.length, [...ab, ...ba]),
+    in_sample: { median_error_pct: inSample.median_error_pct, within_2x_pct: inSample.within_2x_pct },
+  };
 }
 
 /** The four factors one protocol is scored by, each rounded the way the dashboard states them. */
@@ -573,6 +702,16 @@ export function planEconomics(p: SnapshotProtocol, age: number | null): PlanEcon
   const perAction = gasUsdFor(farmChainOf(p).chain);
   const feeTotal = Math.round((7 + weekCount) * perAction * 100) / 100;
   return { capital_usd: capitalFor(p), fees_usd: feeTotal, hold_days: holdDays, weeks: weekCount, minutes_per_week: 10 };
+}
+
+/**
+ * A fee figure printed one way on every surface that shows it — the plan's step text, the
+ * drawer's budget total, the board's fee column: whole dollars plain, a fractional fee exact
+ * to the cent, never rounded up or down. A $1.40 plan reads $1.40 everywhere, not $1 in the
+ * header and $1.4 in its own first step.
+ */
+export function feeText(n: number): string {
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
 }
 
 /** A small deterministic pick between two phrasings, from the slug, so plans do not read as one stamp. */
@@ -729,7 +868,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   const capital = econ.capital_usd;
   const hold = econ.hold_days;
 
-  const budgetNote = `Budget the whole plan before starting: about $${econ.fees_usd} of network fees across the ${hold} days, on top of the $${capital} position, which comes back when you exit.`;
+  const budgetNote = `Budget the whole plan before starting: about ${feeText(econ.fees_usd)} of network fees across the ${hold} days, on top of the $${capital} position, which comes back when you exit.`;
   const setupText =
     variant(p.slug, 7) === 0
       ? `Open a fresh wallet for ${p.name} alone, fund it on ${home} with ${gas}, and keep its seed phrase offline; never farm from a wallet that holds savings. ${budgetNote}`
@@ -896,6 +1035,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     sectors: [...sectors.byCategory.values()].sort((a, b) => b.multiple - a.multiple || bySlugAsc(a.category, b.category)),
     rows: board.map(toRadarRow),
     live,
+    backtest: backtestOf(snapshot),
   };
   return { board, radar };
 }
