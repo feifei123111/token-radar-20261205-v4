@@ -261,6 +261,44 @@ export interface BoardRow {
   farm_steps: string[];
 }
 
+/** How many of a category's snapshot protocols already list a token: a counted fact, never a forecast. */
+export interface PeerRate {
+  listed: number;
+  total: number;
+}
+
+/** Per-category peer token rates over the whole snapshot: listed protocols over all protocols in the category. */
+export function peerRatesOf(snapshot: Snapshot): Map<string, PeerRate> {
+  const rates = new Map<string, PeerRate>();
+  for (const p of snapshot.protocols) {
+    if (p.category === null) continue;
+    const rate = rates.get(p.category) ?? { listed: 0, total: 0 };
+    rate.total += 1;
+    if (!isPreToken(p)) rate.listed += 1;
+    rates.set(p.category, rate);
+  }
+  return rates;
+}
+
+/** A row's farm verdict: one action label read from its tier, its risk band and its plan's fees alone. */
+export type Verdict = 'TOP PICK' | 'LOW-FEE' | 'MODERATE' | 'HIGH-FEE' | 'HIGH-RISK';
+
+/**
+ * The verdict rule, first match wins, from the row's own three reads and nothing else:
+ * a HIGH risk band is never a pick; a PRIME or STRONG row at LOW risk whose plan is priced
+ * in the two cheapest fee classes (the whole plan at most $20) is a top pick; a plan on the
+ * Solana fee class (at most $2 all-in) is low-fee whatever its tier; a plan priced on
+ * Ethereum (over $40 — every action about $10) is high-fee; everything else is moderate.
+ * The verdict moves no number: it reads the tier, the band and the fees the row already has.
+ */
+export function verdictOf(tier: Tier, risk: RiskScore, feesUsd: number): Verdict {
+  if (risk.band === 'HIGH') return 'HIGH-RISK';
+  if ((tier === 'PRIME' || tier === 'STRONG') && risk.band === 'LOW' && feesUsd <= 20) return 'TOP PICK';
+  if (feesUsd <= 2) return 'LOW-FEE';
+  if (feesUsd > 40) return 'HIGH-FEE';
+  return 'MODERATE';
+}
+
 /** One farm plan's budget: the capital it ties up, the fees it burns, and the time it asks for. */
 export interface PlanEconomics {
   /** The position money the plan's core step puts to work, in dollars (returned on exit, not a cost). */
@@ -289,9 +327,13 @@ export interface RadarRow {
   implied_value_usd: number;
   base_value_usd: number;
   sector_comps: number;
+  /** The row's category counted over the whole snapshot: how many of its protocols already list a token. */
+  peer: PeerRate | null;
   tier: Tier;
   watchlist: boolean;
   risk: RiskScore;
+  /** The row's action label from verdictOf: tier, risk band and plan fees, nothing else. */
+  verdict: Verdict;
   farm_chain: string;
   sector_multiple: number;
   momentum: number;
@@ -978,7 +1020,7 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
 }
 
 /** One board row flattened for the dashboard: the model's four factors ride at the top level. */
-function toRadarRow(r: BoardRow): RadarData['rows'][number] {
+function toRadarRow(r: BoardRow, peers: Map<string, PeerRate>): RadarData['rows'][number] {
   return {
     rank: r.rank,
     slug: r.slug,
@@ -992,9 +1034,11 @@ function toRadarRow(r: BoardRow): RadarData['rows'][number] {
     implied_value_usd: r.implied_value_usd,
     base_value_usd: r.base_value_usd,
     sector_comps: r.sector_comps,
+    peer: r.category !== null ? (peers.get(r.category) ?? null) : null,
     tier: r.tier,
     watchlist: r.watchlist,
     risk: r.risk,
+    verdict: verdictOf(r.tier, r.risk, r.farm.fees_usd),
     farm_chain: r.farm_chain,
     sector_multiple: r.model.sector_multiple,
     momentum: r.model.momentum,
@@ -1010,6 +1054,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const board = buildBoard(snapshot);
   const live = liveRows(snapshot);
   const sectors = sectorMultiples(snapshot);
+  const peers = peerRatesOf(snapshot);
   const watchlist = new Set(snapshot.watchlist);
   const tallies = {
     early: board.filter((r) => !watchlist.has(r.slug)).length,
@@ -1033,7 +1078,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       set_aside: tallies.setAside,
     },
     sectors: [...sectors.byCategory.values()].sort((a, b) => b.multiple - a.multiple || bySlugAsc(a.category, b.category)),
-    rows: board.map(toRadarRow),
+    rows: board.map((r) => toRadarRow(r, peers)),
     live,
     backtest: backtestOf(snapshot),
   };

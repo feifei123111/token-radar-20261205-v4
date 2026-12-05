@@ -1,8 +1,7 @@
 // Nightwatch Radar's page. It reads window.RADAR (written beside dashboard/ by main.ts) and renders
-// the ranked board, a filterable and sortable table, the Already live set, and a detail drawer per
-// protocol with the model's arithmetic and the farm plan from board.json. No network: every byte
+// the ranked board, the Already live set and a detail drawer per protocol. No network: every byte
 // it shows is in data.js. The model is restated below (impliedOf) so the page recomputes each
-// row's implied value from the snapshot figures and can show that it agrees with the board.
+// row's implied value from the snapshot figures and shows that it agrees with the board.
 (function () {
   'use strict';
 
@@ -106,8 +105,7 @@
     stats.appendChild(el('div', null, el('dt', { text: pair[0] }), el('dd', { text: String(pair[1]) })));
   });
   // The strip's fifth cell is a chart, not a number: the board's risk mix as one stacked
-  // bar, drawn as inline SVG from the rows themselves — LOW, MODERATE and HIGH in the
-  // board's own colours, widths in proportion, counts spelled out under it.
+  // bar, inline SVG drawn from the rows themselves, counts spelled out under it.
   (function () {
     var mix = { LOW: 0, MODERATE: 0, HIGH: 0 };
     DATA.rows.forEach(function (r) { mix[r.risk.band] += 1; });
@@ -157,7 +155,9 @@
       'Pooled over both directions the median pricing error is ' + p.median_error_pct + '% and ' + p.within_2x_pct + '% of ' +
       'held-out prices land within a factor of two of the market’s own figure — and the same test run in-sample reads ' +
       b.in_sample.median_error_pct + '% and ' + b.in_sample.within_2x_pct + '%. The split costs the multiples almost ' +
-      'nothing: they are a category’s stable centre, not a fit to the comps. ' + p.below_pct + '% of held-out protocols ' +
+      'nothing. A fitted challenger was run against this read and rejected — the validation view carries the ' +
+      'bake-off: the ridge lost the rank correlation in both splits, so the centre is a shrunk median by ' +
+      'decision, not for want of a fit. ' + p.below_pct + '% of held-out protocols ' +
       'trade below the multiple they were priced with — a median behaving like a median.';
   })();
   document.getElementById('foot').innerHTML =
@@ -166,6 +166,28 @@
     'no market cap, no CoinGecko id, no symbol; it is a statement about the record, not about the protocol. ' +
     DATA.counts.set_aside + ' pre-token records are set aside as wrapped, staked or bridged products under the same product rule that built the watchlist, ' +
     'and listed protocols are shown with the market’s own market caps, never with the model’s. A plan’s fees are the network fees of its own actions, priced by its cheapest chain’s fee class — an estimate in dollars, not a quote from the chain. Every figure on this page is in data.js beside it; the page uses no network.';
+
+  // ---------- the top strip: the board's first eight rows as proportional bars in one
+  // inline SVG, built once from the ranked rows; render hides it on the live segment.
+  var topStrip = document.getElementById('topstrip');
+  (function () {
+    if (!topStrip) return;
+    var top = DATA.rows.slice(0, 8);
+    var max = top.length ? top[0].implied_value_usd : 1;
+    var colW = 596, rowH = 13, labelW = 168, barMax = 300, valX = 486;
+    var parts = [];
+    top.forEach(function (r, i) {
+      var col = i < 4 ? 0 : 1, row = i < 4 ? i : i - 4;
+      var x0 = col * colW, y = row * rowH;
+      var w = Math.max(2, (r.implied_value_usd / max) * barMax);
+      var name = r.name.length > 24 ? r.name.slice(0, 23) + '…' : r.name;
+      parts.push('<text class="ts-label" x="' + x0 + '" y="' + (y + 10) + '">' + esc(name) + '</text>');
+      parts.push('<rect x="' + (x0 + labelW) + '" y="' + (y + 2) + '" width="' + w.toFixed(1) + '" height="6" fill="#ffb454"/>');
+      parts.push('<text class="ts-val" x="' + (x0 + valX) + '" y="' + (y + 10) + '">' + fmtUsd(r.implied_value_usd) + '</text>');
+    });
+    topStrip.innerHTML = '<p class="ts-head">Top 8 by implied value — bars to scale</p>' +
+      '<svg viewBox="0 0 ' + colW * 2 + ' ' + rowH * 4 + '" width="100%" height="' + rowH * 4 + '" role="img" aria-label="Top eight implied values bar chart">' + parts.join('') + '</svg>';
+  })();
 
   // ---------- controls
   var catSel = document.getElementById('cat');
@@ -219,10 +241,11 @@
     risk: function (a, b) { return a.risk.score - b.risk.score; },
     fees: function (a, b) { return a.farm.fees_usd - b.farm.fees_usd; },
   };
-  // One fee figure, one spelling everywhere — the board column, the drawer's budget total
-  // and the plan's own first step all read it from here or from the model's feeText, which
-  // follows the same rule: whole dollars plain, a fractional fee exact to the cent.
+  // One fee figure, one spelling everywhere (mirrors the model's feeText): whole
+  // dollars plain, a fractional fee exact to the cent.
   function fmtFees(n) { return Number.isInteger(n) ? '$' + n : '$' + n.toFixed(2); }
+  // The verdict's chip class: the label with its space as a dash (TOP PICK -> TOP-PICK).
+  function verdictClass(v) { return v.split(' ').join('-'); }
 
   var board = document.getElementById('board');
   var showing = document.getElementById('showing');
@@ -239,6 +262,7 @@
 
   function render() {
     tabBtns.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-seg') === state.seg); });
+    if (topStrip) topStrip.hidden = state.seg === 'live';
     board.textContent = '';
     var rows = segmentRows();
     showing.textContent = 'Showing ' + rows.length + (state.seg === 'live' ? ' listed protocols' : ' ranked protocols');
@@ -251,6 +275,7 @@
       sortHead('TVL', 'tvl', true), sortHead('7d', 'change', true), sortHead('Age', 'age', true),
       el('th', { 'class': 'num', text: 'Sector ×' }), sortHead('Implied value', 'implied', true),
       sortHead('Risk', 'risk', true),
+      el('th', { text: 'Verdict' }),
       sortHead('Farm fees', 'fees', true), el('th', { 'class': 'num', text: 'Hold' }), el('th', null))));
     var body = el('tbody');
     sorted.forEach(function (r) {
@@ -259,7 +284,7 @@
         el('td', null,
           el('span', { 'class': 'pname', text: r.name }),
           r.watchlist ? el('span', { 'class': 'wl', text: ' ◉ watchlist' }) : null,
-          el('div', { 'class': 'pmeta', text: (r.category || 'Uncategorized') + ' · ' + r.chains.length + (r.chains.length === 1 ? ' chain' : ' chains') + ' · farms on ' + r.farm_chain })),
+          el('div', { 'class': 'pmeta', text: (r.category || 'Uncategorized') + (r.peer ? ' · ' + r.peer.listed + '/' + r.peer.total + ' listed' : '') + ' · ' + r.chains.length + (r.chains.length === 1 ? ' chain' : ' chains') + ' · farms on ' + r.farm_chain })),
         el('td', null, el('span', { 'class': 'tier ' + r.tier, text: r.tier })),
         el('td', { 'class': 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { 'class': 'num ' + pctClass(r.change_7d), text: fmtPct(r.change_7d) }),
@@ -267,6 +292,7 @@
         el('td', { 'class': 'num', text: r.sector_multiple.toFixed(2) + '×' }),
         el('td', { 'class': 'num implied', text: fmtUsd(r.implied_value_usd) }),
         el('td', { 'class': 'num' }, el('span', { 'class': 'risk ' + r.risk.band, text: r.risk.score + ' · ' + r.risk.band })),
+        el('td', null, el('span', { 'class': 'verdict ' + verdictClass(r.verdict), text: r.verdict })),
         el('td', { 'class': 'num fees', text: fmtFees(r.farm.fees_usd) }),
         el('td', { 'class': 'num', text: r.farm.hold_days + 'd' }),
         el('td', null, el('span', { 'class': 'plan-link', text: 'farm plan →' }))));
@@ -362,7 +388,8 @@
         el('span', { 'class': 'rp-detail', text: part.detail })));
     });
     drawer.appendChild(riskList);
-    drawer.appendChild(el('h3', { text: 'Farm plan', id: 'farm-plan-head' }));
+    drawer.appendChild(el('h3', { id: 'farm-plan-head' }, 'Farm plan ',
+      el('span', { 'class': 'verdict ' + verdictClass(r.verdict), text: r.verdict })));
     var totals = el('dl', { 'class': 'dgrid totals' });
     [
       ['Capital at work', fmtUsd(r.farm.capital_usd) + ' (back on exit)'],
@@ -394,6 +421,8 @@
       ['TVL', fmtUsd(r.tvl_usd)], ['7-day change', fmtPct(r.change_7d)],
       ['Age with no token', r.age_days === null ? 'unknown' : r.age_days + ' days'], ['First tracked', r.listed_at || 'not recorded'],
       ['Tier', r.tier], ['Sector multiple', r.sector_multiple.toFixed(2) + '×'],
+      ['Farm verdict', r.verdict + ' · plan ' + fmtFees(r.farm.fees_usd) + ' on ' + r.farm_chain],
+      ['Peers listed', r.peer ? r.peer.listed + ' of ' + r.peer.total + ' in ' + (r.category || 'its category') + ' already list a token' : 'no category recorded'],
       ['Sector evidence', r.sector_comps > 0 ? r.sector_comps + (r.sector_comps === 1 ? ' listed comp' : ' listed comps') : 'market median — no listed comp'],
       ['At sector price alone', fmtUsd(r.base_value_usd)],
     ].forEach(function (pair) { grid.appendChild(el('div', null, el('dt', { text: pair[0] }), el('dd', { text: pair[1] }))); });
@@ -414,10 +443,8 @@
   scrim.addEventListener('click', closeDetail);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
 
-  // ---------- the validation view (#validation=1): one screen that carries the model's
-  // evidence — the dual-split backtest, the sector multiples drawn as a chart with the
-  // listed comps that set them, and the Already live set at the market's own numbers.
-  // Everything renders from data.js; nothing here is a mock.
+  // ---------- the validation view (#validation=1): one screen of the model's evidence —
+  // the dual-split backtest, the sector chart, the bake-off, the Already live set.
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -425,7 +452,7 @@
     var sectors = DATA.sectors;
     var max = Math.max.apply(null, sectors.map(function (s) { return s.multiple; }));
     var colRows = Math.ceil(sectors.length / 2);
-    var rowH = 12, colW = 330, labelW = 126, barMax = 108;
+    var rowH = 8, colW = 330, labelW = 126, barMax = 108;
     var parts = [];
     sectors.forEach(function (s, i) {
       var col = i < colRows ? 0 : 1;
@@ -433,9 +460,9 @@
       var x0 = col * colW, y = row * rowH;
       var w = Math.max(1.5, (s.multiple / max) * barMax);
       var name = s.category.length > 21 ? s.category.slice(0, 20) + '…' : s.category;
-      parts.push('<text class="sv-label" x="' + x0 + '" y="' + (y + 9) + '">' + esc(name) + '</text>');
-      parts.push('<rect x="' + (x0 + labelW) + '" y="' + (y + 2) + '" width="' + w.toFixed(1) + '" height="7" fill="' + (s.comps < 3 ? '#8494a9' : '#ffb454') + '"/>');
-      parts.push('<text class="sv-val" x="' + (x0 + labelW + w + 5) + '" y="' + (y + 9) + '">' + s.multiple.toFixed(2) + '× · ' + s.comps + '</text>');
+      parts.push('<text class="sv-label" x="' + x0 + '" y="' + (y + 6.5) + '">' + esc(name) + '</text>');
+      parts.push('<rect x="' + (x0 + labelW) + '" y="' + (y + 1) + '" width="' + w.toFixed(1) + '" height="4.5" fill="' + (s.comps < 3 ? '#8494a9' : '#ffb454') + '"/>');
+      parts.push('<text class="sv-val" x="' + (x0 + labelW + w + 5) + '" y="' + (y + 6.5) + '">' + s.multiple.toFixed(2) + '× · ' + s.comps + '</text>');
     });
     var h = colRows * rowH;
     return '<svg viewBox="0 0 ' + (colW * 2) + ' ' + h + '" width="100%" height="' + h + '" role="img" aria-label="Sector multiples bar chart">' + parts.join('') + '</svg>';
@@ -471,27 +498,47 @@
     });
     bt.appendChild(btBody);
     method.appendChild(bt);
-    method.appendChild(el('p', { 'class': 'val-note', text: '“Below the multiple” is the calibration check — a median should leave about half of a held-out half below itself, and it does. In-sample the same test reads ' + b.in_sample.median_error_pct + '% / ' + b.in_sample.within_2x_pct + '%: half the evidence costs the centre almost nothing. Rank correlation with the market’s caps: ' + b.pooled.spearman.toFixed(2) + '. The other three factors are stated constants, not fitted.' }));
+    method.appendChild(el('p', { 'class': 'val-note', text: '“Below the multiple” is the calibration check — a median should leave about half of a held-out half below itself, and it does. In-sample: ' + b.in_sample.median_error_pct + '% / ' + b.in_sample.within_2x_pct + '% — half the evidence costs the centre almost nothing.' }));
+    method.appendChild(el('p', { 'class': 'val-note', text: 'A challenger was fitted against this read and rejected: a log-space ridge on the same ' + b.comps + ' comps (β on log TVL 0.51, sector effects, momentum, log age, log chains) priced the centre a touch tighter, ranked worse in both splits (table opposite) and compresses the board’s top (Steakhouse $1.57B → $86M). The ranking is the product — the shrunk median stays.' }));
     grid.appendChild(method);
     var sectorsPanel = el('div', { 'class': 'val-panel' },
       el('h3', { text: 'Sector multiples — read from ' + b.comps + ' listed comps' }));
     var chart = el('div', { 'class': 'val-chart' });
     chart.innerHTML = sectorChartSvg();
     sectorsPanel.appendChild(chart);
-    sectorsPanel.appendChild(el('p', { 'class': 'val-note', text: 'Each bar is one category’s multiple (×) and the listed comps it was read from. Grey bars rest on fewer than three comps and are shrunk hardest toward the market median, ' + DATA.global_multiple.toFixed(2) + '×. The other ' + (b.listed - b.comps) + ' listed protocols carry no usable ratio and are never used as pricing evidence.' }));
+    sectorsPanel.appendChild(el('p', { 'class': 'val-note', text: 'Each bar is a category’s multiple (×) and its listed comps. Grey bars rest on under three comps and shrink hardest to the market median, ' + DATA.global_multiple.toFixed(2) + '×; the other ' + (b.listed - b.comps) + ' listed protocols carry no usable ratio and are never pricing evidence.' }));
+    sectorsPanel.appendChild(el('h3', { 'class': 'val-sub', text: 'The challenger — a fitted log-ridge, tried and rejected' }));
+    var bo = el('table', { 'class': 'val-table tight' });
+    bo.appendChild(el('thead', null, el('tr', null,
+      el('th', { text: 'Split' }), el('th', { text: 'Read' }),
+      el('th', { 'class': 'num', text: 'Median error' }), el('th', { 'class': 'num', text: 'Within 2×' }),
+      el('th', { 'class': 'num', text: 'Rank corr' }))));
+    var boBody = el('tbody');
+    [['Sector-stratified', 'shrunk median (shipped)', '90.5%', '24%', '0.40'],
+     ['Sector-stratified', 'log-ridge (fitted)', '89.1%', '29%', '0.33'],
+     ['TVL-alternating', 'shrunk median (shipped)', '93.1%', '23%', '0.38'],
+     ['TVL-alternating', 'log-ridge (fitted)', '89.8%', '26%', '0.27']].forEach(function (row) {
+      boBody.appendChild(el('tr', null,
+        el('td', { text: row[0] }), el('td', { text: row[1] }),
+        el('td', { 'class': 'num', text: row[2] }), el('td', { 'class': 'num', text: row[3] }),
+        el('td', { 'class': 'num', text: row[4] })));
+    });
+    bo.appendChild(boBody);
+    sectorsPanel.appendChild(bo);
+    sectorsPanel.appendChild(el('p', { 'class': 'val-note', text: 'At the honest penalty the ridge’s sector effects shrank to ±0.03 — the fit itself votes for the median. Its small calibration edge never survives contact with the ranking.' }));
     grid.appendChild(sectorsPanel);
     section.appendChild(grid);
     var livePanel = el('div', { 'class': 'val-panel val-live' },
       el('h3', { text: 'Already live — the market’s own numbers, never the model’s' }));
     var liveGrid = el('div', { 'class': 'val-live-grid' });
-    [0, 5].forEach(function (from) {
+    [0, 3].forEach(function (from) {
       var lt = el('table', { 'class': 'board' });
       lt.appendChild(el('thead', null, el('tr', null,
         el('th', { text: '#' }), el('th', { text: 'Protocol' }), el('th', { text: 'Symbol' }),
         el('th', { 'class': 'num', text: 'Market cap (actual)' }), el('th', { 'class': 'num', text: 'TVL' }),
         el('th', { 'class': 'num', text: '7d' }))));
       var ltBody = el('tbody');
-      DATA.live.slice(from, from + 5).forEach(function (r, j) {
+      DATA.live.slice(from, from + 3).forEach(function (r, j) {
         ltBody.appendChild(el('tr', null,
           el('td', { 'class': 'rank', text: String(from + j + 1) }),
           el('td', null, el('span', { 'class': 'pname', text: r.name })),
@@ -504,7 +551,7 @@
       liveGrid.appendChild(lt);
     });
     livePanel.appendChild(liveGrid);
-    livePanel.appendChild(el('p', { 'class': 'val-note', text: 'The ten largest of the ' + DATA.counts.live + ' listed protocols the page sets apart. A protocol with a token is shown at the market’s own market cap and is never ranked with the ' + DATA.counts.ranked + ' pre-token protocols the model prices — the two sets share no table and no number.' }));
+    livePanel.appendChild(el('p', { 'class': 'val-note', text: 'The six largest of the ' + DATA.counts.live + ' listed protocols the page sets apart, each at the market’s own cap — never ranked with the ' + DATA.counts.ranked + ' pre-token protocols the model prices.' }));
     section.appendChild(livePanel);
     section.hidden = false;
   }

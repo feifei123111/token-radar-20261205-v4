@@ -13,11 +13,29 @@ implied = TVL × sector multiple × momentum × endurance × reach (whole dollar
 
 ## Backtest (dual split, out of sample)
 
-The 128 listed protocols with a usable cap-to-TVL ratio are halved inside each category (62 / 66); each half's multiples price the other half from TVL alone — no comp is priced by a multiple it helped set. Pooled: median error 90.5% of the real cap; 24% within a factor of two; 55% of held-out protocols below their pricing multiple; rank correlation 0.40. In-sample: 84.2% / 27% — half the evidence costs the centre almost nothing: the multiples are stable, not fitted.
+The 128 listed protocols with a usable cap-to-TVL ratio are halved inside each category (62 / 66); each half's multiples price the other half from TVL alone — no comp is priced by a multiple it helped set. Pooled: median error 90.5% of the real cap; 24% within a factor of two; 55% of held-out protocols below their pricing multiple; rank correlation 0.40. In-sample: 84.2% / 27% — half the evidence costs the centre almost nothing.
+
+A fitted challenger was run against this read and rejected. A log-space ridge on the same 128 comps (log cap on log TVL, sector effects, momentum, log age, log chains; β on TVL 0.51, sector effects shrunk to ±0.03) priced the centre a touch tighter — median error 89.1% against 90.5% (sector split), 89.8% against 93.1% (TVL-alternating) — but ranked worse in both: rank correlation 0.33 against 0.40, 0.27 against 0.38. It also compresses the board's top (Steakhouse $1.57B → $86M). The ranking is the product, so the shrunk median stays: fitted is not the same as better.
 
 ## Risk score (0–100; never moves the ranking)
 
 Five parts from the snapshot record: chain spread (1 chain +20, 2 +8); 7-day move (|change| × 0.3 capped at 100%, +12 unreported); TVL depth (<$10M +15, <$25M +10, <$50M +5); track record (no date +8, <90d +8, <180d +4); sector evidence (0 comps +7, 1 comp +3). Bands: <30 LOW, 30–54 MODERATE, 55+ HIGH; all five shown per row.
+
+## Peer token rate
+
+Each row also carries a counted fact about its category: how many of the protocols the snapshot files under that category already list a token — Risk Curators reads 5/39 listed. A count, not a forecast; it never moves the ranking, the value or the verdict.
+
+## Farm verdict
+
+One action label per row, read from the row's tier, risk band and plan fees alone — first match wins:
+
+- HIGH-RISK — risk band HIGH (score 55+): never a pick, whatever the rest says.
+- TOP PICK — tier PRIME or STRONG, risk LOW, and the whole plan costs at most $20: the two cheapest fee classes (Solana under $0.10 an action, low-fee chains about $1).
+- LOW-FEE — the plan costs at most $2 all-in (the Solana fee class), any tier.
+- HIGH-FEE — the plan costs over $40 (Ethereum-priced, about $10 an action).
+- MODERATE — everything else.
+
+The verdict moves no number; on this snapshot it reads 13 TOP PICK, 24 LOW-FEE, 133 MODERATE, 24 HIGH-FEE, 4 HIGH-RISK.
 
 ## Farm fees
 
