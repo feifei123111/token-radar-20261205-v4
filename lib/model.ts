@@ -408,30 +408,38 @@ export interface SectorTable {
   byCategory: Map<string, SectorInfo>;
 }
 
+/** A listed protocol's market-cap-to-TVL ratio, winsorised to the model's band; null when it has none. */
+function clampedRatio(p: SnapshotProtocol): number | null {
+  if (isPreToken(p) || p.mcap_usd === null || p.tvl_usd <= 0) return null;
+  const raw = p.mcap_usd / p.tvl_usd;
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  return Math.min(MODEL.winsor_max, Math.max(MODEL.winsor_min, raw));
+}
+
+/** A multiple held inside the model's floor and ceiling, at the dashboard's four-decimal rounding. */
+function boundedMultiple(value: number): number {
+  return round4(Math.min(MODEL.multiple_max, Math.max(MODEL.multiple_min, value)));
+}
+
 export function sectorMultiples(snapshot: Snapshot): SectorTable {
   const ratiosByCategory = new Map<string, number[]>();
-  const all: number[] = [];
+  const everyRatio: number[] = [];
   for (const p of snapshot.protocols) {
-    if (isPreToken(p) || p.mcap_usd === null || p.tvl_usd <= 0) continue;
-    const raw = p.mcap_usd / p.tvl_usd;
-    if (!Number.isFinite(raw) || raw <= 0) continue;
-    const ratio = Math.min(MODEL.winsor_max, Math.max(MODEL.winsor_min, raw));
-    all.push(ratio);
-    if (p.category !== null) {
-      const list = ratiosByCategory.get(p.category) ?? [];
-      list.push(ratio);
-      ratiosByCategory.set(p.category, list);
-    }
+    const ratio = clampedRatio(p);
+    if (ratio === null) continue;
+    everyRatio.push(ratio);
+    if (p.category === null) continue;
+    const list = ratiosByCategory.get(p.category) ?? [];
+    list.push(ratio);
+    ratiosByCategory.set(p.category, list);
   }
-  const globalRaw = all.length > 0 ? median(all) : 0.2;
-  const global = round4(Math.min(MODEL.multiple_max, Math.max(MODEL.multiple_min, globalRaw)));
+  const globalRaw = everyRatio.length > 0 ? median(everyRatio) : 0.2;
   const byCategory = new Map<string, SectorInfo>();
   for (const [category, ratios] of ratiosByCategory) {
     const shrunk = (ratios.length * median(ratios) + MODEL.shrink_peers * globalRaw) / (ratios.length + MODEL.shrink_peers);
-    const multiple = round4(Math.min(MODEL.multiple_max, Math.max(MODEL.multiple_min, shrunk)));
-    byCategory.set(category, { category, multiple, comps: ratios.length });
+    byCategory.set(category, { category, multiple: boundedMultiple(shrunk), comps: ratios.length });
   }
-  return { global, byCategory };
+  return { global: boundedMultiple(globalRaw), byCategory };
 }
 
 /** The four factors one protocol is scored by, each rounded the way the dashboard states them. */
@@ -445,12 +453,15 @@ export interface Factors {
 
 export function factorsOf(p: SnapshotProtocol, asOf: string, sectors: SectorTable, medianAge: number): Factors {
   const age = ageDays(asOf, p.listed_at);
-  const sectorMultiple = (p.category !== null ? sectors.byCategory.get(p.category)?.multiple : undefined) ?? sectors.global;
-  const change = p.change_7d ?? 0;
-  const momentum = round4(1 + MODEL.momentum_weight * Math.tanh(change / MODEL.momentum_scale));
-  const ageForModel = Math.min(age ?? medianAge, MODEL.endurance_days);
-  const endurance = round4(MODEL.endurance_floor + MODEL.endurance_range * (Math.log1p(ageForModel) / Math.log1p(MODEL.endurance_days)));
-  const reach = round4(1 + MODEL.reach_per_chain * Math.min(Math.max(p.chains.length - 1, 0), MODEL.reach_max_chains));
+  const ownMultiple = p.category !== null ? sectors.byCategory.get(p.category)?.multiple : undefined;
+  const sectorMultiple = ownMultiple ?? sectors.global;
+  const weeklyChange = p.change_7d ?? 0;
+  const momentum = round4(1 + MODEL.momentum_weight * Math.tanh(weeklyChange / MODEL.momentum_scale));
+  const cappedAge = Math.min(age ?? medianAge, MODEL.endurance_days);
+  const enduranceShare = Math.log1p(cappedAge) / Math.log1p(MODEL.endurance_days);
+  const endurance = round4(MODEL.endurance_floor + MODEL.endurance_range * enduranceShare);
+  const extraChains = Math.min(Math.max(p.chains.length - 1, 0), MODEL.reach_max_chains);
+  const reach = round4(1 + MODEL.reach_per_chain * extraChains);
   return { sectorMultiple, momentum, endurance, reach, age };
 }
 
@@ -469,28 +480,50 @@ export function medianKnownAge(snapshot: Snapshot): number {
 
 // ---------------------------------------------------------------- the farm plan
 
+/** A chain's fee class: the one fact gasFor, gasUsdFor and weeklyGasFor all read from. */
+type FeeClass = 'ethereum' | 'solana' | 'cheap' | 'standard';
+
+function feeClassOf(chain: string): FeeClass {
+  if (chain === 'Ethereum') return 'ethereum';
+  if (chain === 'Solana') return 'solana';
+  return CHEAP_CHAINS.includes(chain) ? 'cheap' : 'standard';
+}
+
 /** What a qualifying action costs in gas on a chain, by the chain's fee class. */
 function gasFor(chain: string): string {
-  if (chain === 'Ethereum') return 'about $10 of ETH in gas';
-  if (chain === 'Solana') return 'under $0.10 of SOL in fees';
-  if (CHEAP_CHAINS.includes(chain)) return 'about $1 of gas';
-  return 'about $2 of gas';
+  const words: Record<FeeClass, string> = {
+    ethereum: 'about $10 of ETH in gas',
+    solana: 'under $0.10 of SOL in fees',
+    cheap: 'about $1 of gas',
+    standard: 'about $2 of gas',
+  };
+  return words[feeClassOf(chain)];
 }
+
+/** Capital bands by TVL, richest first: the first band a protocol's TVL reaches sets its position size. */
+const CAPITAL_BANDS: ReadonlyArray<readonly [number, number]> = [
+  [1_000_000_000, 250],
+  [100_000_000, 150],
+  [25_000_000, 100],
+];
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
 function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 1_000_000_000) return 250;
-  if (p.tvl_usd >= 100_000_000) return 150;
-  if (p.tvl_usd >= 25_000_000) return 100;
+  for (const [floor, capital] of CAPITAL_BANDS) if (p.tvl_usd >= floor) return capital;
   return 50;
 }
+
+/** Hold windows by age in days, youngest first: younger protocols get the longer qualifying window. */
+const HOLD_BANDS: ReadonlyArray<readonly [number, number]> = [
+  [180, 90],
+  [365, 60],
+  [730, 45],
+];
 
 /** How long to hold, from the protocol's age: younger protocols get the longer qualifying window. */
 function holdDaysFor(age: number | null): number {
   if (age === null) return 60;
-  if (age < 180) return 90;
-  if (age < 365) return 60;
-  if (age < 730) return 45;
+  for (const [under, days] of HOLD_BANDS) if (age < under) return days;
   return 30;
 }
 
@@ -499,18 +532,19 @@ const CHEAP_CHAINS = ['Base', 'Arbitrum', 'Optimism', 'Polygon', 'BNB Chain', 'A
 
 /** What one on-chain action costs in network fees on a chain, in dollars: gasFor as a number. */
 function gasUsdFor(chain: string): number {
-  if (chain === 'Ethereum') return 10;
-  if (chain === 'Solana') return 0.1;
-  if (CHEAP_CHAINS.includes(chain)) return 1;
-  return 2;
+  const dollars: Record<FeeClass, number> = { ethereum: 10, solana: 0.1, cheap: 1, standard: 2 };
+  return dollars[feeClassOf(chain)];
 }
 
 /** What the plan's weekly qualifying action costs on a chain, in words, from the chain's fee class. */
 function weeklyGasFor(chain: string): string {
-  if (chain === 'Ethereum') return 'about $10 of ETH in gas a week';
-  if (chain === 'Solana') return 'under $0.10 of SOL in fees a week';
-  if (CHEAP_CHAINS.includes(chain)) return 'about $1 of gas a week';
-  return 'about $2 of gas a week';
+  const words: Record<FeeClass, string> = {
+    ethereum: 'about $10 of ETH in gas a week',
+    solana: 'under $0.10 of SOL in fees a week',
+    cheap: 'about $1 of gas a week',
+    standard: 'about $2 of gas a week',
+  };
+  return words[feeClassOf(chain)];
 }
 
 /**
