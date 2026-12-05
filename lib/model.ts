@@ -515,9 +515,14 @@ function weeklyGasFor(chain: string): string {
  * cheapest first (stable, so equal-fee chains keep the snapshot's order). A protocol that lives
  * on Ethereum and on a low-fee chain is farmed where the same action costs about $1, not $10.
  */
+/** The protocol's chains ordered by fee class, cheapest first — a plan runs on the head of this list. */
+function chainsByFee(p: SnapshotProtocol): string[] {
+  return [...p.chains].sort((a, b) => gasUsdFor(a) - gasUsdFor(b));
+}
+
 export function farmChainOf(p: SnapshotProtocol): { chain: string; alt: string | null } {
-  const ranked = [...p.chains].sort((a, b) => gasUsdFor(a) - gasUsdFor(b));
-  return { chain: ranked[0] ?? 'its main chain', alt: ranked[1] ?? null };
+  const ordered = chainsByFee(p);
+  return { chain: ordered[0] ?? 'its main chain', alt: ordered[1] ?? null };
 }
 
 /**
@@ -526,11 +531,11 @@ export function farmChainOf(p: SnapshotProtocol): { chain: string; alt: string |
  * priced on the protocol's cheapest chain's fee class. Deterministic in the record alone, like the steps.
  */
 export function planEconomics(p: SnapshotProtocol, age: number | null): PlanEconomics {
-  const hold = holdDaysFor(age);
-  const weeks = Math.max(1, Math.ceil(hold / 7));
+  const holdDays = holdDaysFor(age);
+  const weekCount = Math.max(1, Math.ceil(holdDays / 7));
   const perAction = gasUsdFor(farmChainOf(p).chain);
-  const fees = Math.round((7 + weeks) * perAction * 100) / 100;
-  return { capital_usd: capitalFor(p), fees_usd: fees, hold_days: hold, weeks, minutes_per_week: 10 };
+  const feeTotal = Math.round((7 + weekCount) * perAction * 100) / 100;
+  return { capital_usd: capitalFor(p), fees_usd: feeTotal, hold_days: holdDays, weeks: weekCount, minutes_per_week: 10 };
 }
 
 /** A small deterministic pick between two phrasings, from the slug, so plans do not read as one stamp. */
@@ -680,57 +685,105 @@ function step(text: string, cost: string, time: string): string {
  * the generator was not given.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
-  const { chain, alt: secondChain } = farmChainOf(p);
+  const { chain: home, alt: away } = farmChainOf(p);
   const econ = planEconomics(p, age);
+  const play = playFor(p);
+  const gas = gasFor(home);
   const capital = econ.capital_usd;
   const hold = econ.hold_days;
-  const gas = gasFor(chain);
-  const play = playFor(p);
-  const budget = `Budget the whole plan before starting: about $${econ.fees_usd} of network fees across the ${hold} days, on top of the $${capital} position, which comes back when you exit.`;
-  const setup =
+
+  const budgetNote = `Budget the whole plan before starting: about $${econ.fees_usd} of network fees across the ${hold} days, on top of the $${capital} position, which comes back when you exit.`;
+  const setupText =
     variant(p.slug, 7) === 0
-      ? `Open a fresh wallet for ${p.name} alone, fund it on ${chain} with ${gas}, and keep its seed phrase offline; never farm from a wallet that holds savings. ${budget}`
-      : `Create a dedicated wallet for this farm, move ${gas} worth of fees plus the position money to it on ${chain}, and write the seed phrase down offline. ${budget}`;
-  const cadence =
-    secondChain !== undefined && variant(p.slug, 13) === 0
-      ? `Repeat one qualifying action every week — a top-up, a swap or a vote — alternating between ${chain} and ${secondChain}, so the activity reads as a pattern across chains.`
-      : `Repeat one qualifying action every week — a small top-up, a swap or a vote inside ${p.name} — so the wallet shows a pattern over time, not a single touch.`;
+      ? `Open a fresh wallet for ${p.name} alone, fund it on ${home} with ${gas}, and keep its seed phrase offline; never farm from a wallet that holds savings. ${budgetNote}`
+      : `Create a dedicated wallet for this farm, move ${gas} worth of fees plus the position money to it on ${home}, and write the seed phrase down offline. ${budgetNote}`;
+
+  const rotatesChains = away !== undefined && variant(p.slug, 13) === 0;
+  const cadenceText = rotatesChains
+    ? `Repeat one qualifying action every week — a top-up, a swap or a vote — alternating between ${home} and ${away}, so the activity reads as a pattern across chains.`
+    : `Repeat one qualifying action every week — a small top-up, a swap or a vote inside ${p.name} — so the wallet shows a pattern over time, not a single touch.`;
+
+  const holdText = `Hold the position for at least ${hold} days so it spans several weekly snapshots, and check ${p.name}'s points or rewards page once a month; claim only through a link the protocol itself publishes, and never pay anyone to claim for you.`;
+  const exitText = `${play.risk} Keep a log of the wallet, the dates and every transaction, and unwind within a week if a token or points program is announced or the position stops being counted.`;
+
   return [
-    step(setup, gas, '10 minutes'),
-    step(play.core(p.name, chain, capital), `$${capital} of capital across the plan plus ${gas}`, '15 minutes to set up'),
-    step(play.depth(p.name, chain, capital), 'the gas of two transactions, ' + gas, '20 minutes'),
-    step(cadence, weeklyGasFor(chain), '10 minutes a week'),
-    step(
-      `Hold the position for at least ${hold} days so it spans several weekly snapshots, and check ${p.name}'s points or rewards page once a month; claim only through a link the protocol itself publishes, and never pay anyone to claim for you.`,
-      `the $${capital} stays in the position`,
-      `${hold} days`,
-    ),
-    step(
-      `${play.risk} Keep a log of the wallet, the dates and every transaction, and unwind within a week if a token or points program is announced or the position stops being counted.`,
-      gas + ' to exit',
-      '20 minutes',
-    ),
+    step(setupText, gas, '10 minutes'),
+    step(play.core(p.name, home, capital), `$${capital} of capital across the plan plus ${gas}`, '15 minutes to set up'),
+    step(play.depth(p.name, home, capital), 'the gas of two transactions, ' + gas, '20 minutes'),
+    step(cadenceText, weeklyGasFor(home), '10 minutes a week'),
+    step(holdText, `the $${capital} stays in the position`, `${hold} days`),
+    step(exitText, gas + ' to exit', '20 minutes'),
   ];
 }
 
 // ---------------------------------------------------------------- the board
 
+/** One listed protocol as the dashboard's live row: the market's own values, nothing computed. */
+function toLiveRow(p: SnapshotProtocol): LiveRow {
+  return {
+    slug: p.slug,
+    name: p.name,
+    symbol: p.symbol,
+    category: p.category,
+    chains: p.chains,
+    tvl_usd: p.tvl_usd,
+    mcap_usd: p.mcap_usd,
+    change_7d: p.change_7d,
+  };
+}
+
 /** The listed protocols the dashboard sets apart, by market cap, with the market's own values. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
-  return snapshot.protocols
-    .filter((p) => !isPreToken(p) && p.category !== 'CEX')
-    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd || bySlugAsc(a.slug, b.slug))
-    .slice(0, LIVE_ROWS)
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      symbol: p.symbol,
-      category: p.category,
-      chains: p.chains,
-      tvl_usd: p.tvl_usd,
-      mcap_usd: p.mcap_usd,
-      change_7d: p.change_7d,
-    }));
+  const listed = snapshot.protocols.filter((p) => !isPreToken(p) && p.category !== 'CEX');
+  listed.sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd || bySlugAsc(a.slug, b.slug));
+  return listed.slice(0, LIVE_ROWS).map(toLiveRow);
+}
+
+/** How many listed comparables a protocol's category has, or 0 when it has no category. */
+function compsOf(sectors: SectorTable, category: string | null): number {
+  return category !== null ? (sectors.byCategory.get(category)?.comps ?? 0) : 0;
+}
+
+/** One scored protocol as its board row at the given rank: record fields, the model's read, its farm plan. */
+function toBoardRow(s: Scored, rank: number, sectors: SectorTable, watchlist: Set<string>): BoardRow {
+  const p = s.p;
+  const comps = compsOf(sectors, p.category);
+  return {
+    rank,
+    slug: p.slug,
+    name: p.name,
+    category: p.category,
+    chains: p.chains,
+    tvl_usd: p.tvl_usd,
+    change_7d: p.change_7d,
+    mcap_usd: p.mcap_usd,
+    listed_at: p.listed_at,
+    gecko_id: p.gecko_id,
+    symbol: p.symbol,
+    token_status: 'pre-token' as const,
+    age_days: s.factors.age,
+    implied_value_usd: s.implied,
+    base_value_usd: Math.max(1, Math.round(p.tvl_usd * s.factors.sectorMultiple)),
+    sector_comps: comps,
+    tier: tierOf(s.implied),
+    watchlist: watchlist.has(p.slug),
+    risk: riskOf(p, s.factors.age, comps),
+    farm_chain: farmChainOf(p).chain,
+    model: {
+      sector_multiple: s.factors.sectorMultiple,
+      momentum: s.factors.momentum,
+      endurance: s.factors.endurance,
+      reach: s.factors.reach,
+    },
+    farm: planEconomics(p, s.factors.age),
+    farm_steps: farmSteps(p, s.factors.age),
+  };
+}
+
+interface Scored {
+  p: SnapshotProtocol;
+  implied: number;
+  factors: Factors;
 }
 
 /** The ranked board: every rankable pre-token protocol, strongest implied value first, ranks 1..n. */
@@ -738,43 +791,42 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
   const sectors = sectorMultiples(snapshot);
   const medianAge = medianKnownAge(snapshot);
   const watchlist = new Set(snapshot.watchlist);
-  const scored = snapshot.protocols
-    .filter(isRankable)
-    .map((p) => {
-      const { implied, factors } = impliedValue(p, snapshot.as_of, sectors, medianAge);
-      return { p, implied, factors };
-    });
+  const scored: Scored[] = [];
+  for (const p of snapshot.protocols) {
+    if (!isRankable(p)) continue;
+    const { implied, factors } = impliedValue(p, snapshot.as_of, sectors, medianAge);
+    scored.push({ p, implied, factors });
+  }
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || bySlugAsc(a.p.slug, b.p.slug));
-  return scored.map((s, i) => ({
-    rank: i + 1,
-    slug: s.p.slug,
-    name: s.p.name,
-    category: s.p.category,
-    chains: s.p.chains,
-    tvl_usd: s.p.tvl_usd,
-    change_7d: s.p.change_7d,
-    mcap_usd: s.p.mcap_usd,
-    listed_at: s.p.listed_at,
-    gecko_id: s.p.gecko_id,
-    symbol: s.p.symbol,
-    token_status: 'pre-token' as const,
-    age_days: s.factors.age,
-    implied_value_usd: s.implied,
-    base_value_usd: Math.max(1, Math.round(s.p.tvl_usd * s.factors.sectorMultiple)),
-    sector_comps: s.p.category !== null ? (sectors.byCategory.get(s.p.category)?.comps ?? 0) : 0,
-    tier: tierOf(s.implied),
-    watchlist: watchlist.has(s.p.slug),
-    risk: riskOf(s.p, s.factors.age, s.p.category !== null ? (sectors.byCategory.get(s.p.category)?.comps ?? 0) : 0),
-    farm_chain: farmChainOf(s.p).chain,
-    model: {
-      sector_multiple: s.factors.sectorMultiple,
-      momentum: s.factors.momentum,
-      endurance: s.factors.endurance,
-      reach: s.factors.reach,
-    },
-    farm: planEconomics(s.p, s.factors.age),
-    farm_steps: farmSteps(s.p, s.factors.age),
-  }));
+  return scored.map((s, i) => toBoardRow(s, i + 1, sectors, watchlist));
+}
+
+/** One board row flattened for the dashboard: the model's four factors ride at the top level. */
+function toRadarRow(r: BoardRow): RadarData['rows'][number] {
+  return {
+    rank: r.rank,
+    slug: r.slug,
+    name: r.name,
+    category: r.category,
+    chains: r.chains,
+    tvl_usd: r.tvl_usd,
+    change_7d: r.change_7d,
+    listed_at: r.listed_at,
+    age_days: r.age_days,
+    implied_value_usd: r.implied_value_usd,
+    base_value_usd: r.base_value_usd,
+    sector_comps: r.sector_comps,
+    tier: r.tier,
+    watchlist: r.watchlist,
+    risk: r.risk,
+    farm_chain: r.farm_chain,
+    sector_multiple: r.model.sector_multiple,
+    momentum: r.model.momentum,
+    endurance: r.model.endurance,
+    reach: r.model.reach,
+    farm: r.farm,
+    farm_steps: r.farm_steps,
+  };
 }
 
 /** Everything the dashboard renders, from the snapshot. */
@@ -783,6 +835,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const live = liveRows(snapshot);
   const sectors = sectorMultiples(snapshot);
   const watchlist = new Set(snapshot.watchlist);
+  const tallies = {
+    early: board.filter((r) => !watchlist.has(r.slug)).length,
+    listed: snapshot.protocols.filter((p) => !isPreToken(p)).length,
+    setAside: snapshot.protocols.filter((p) => isPreToken(p) && isProduct(p)).length,
+  };
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -794,36 +851,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       protocols: snapshot.protocols.length,
       ranked: board.length,
       watchlist: snapshot.watchlist.length,
-      early: board.filter((r) => !watchlist.has(r.slug)).length,
+      early: tallies.early,
       live: live.length,
-      listed: snapshot.protocols.filter((p) => !isPreToken(p)).length,
-      set_aside: snapshot.protocols.filter((p) => isPreToken(p) && isProduct(p)).length,
+      listed: tallies.listed,
+      set_aside: tallies.setAside,
     },
     sectors: [...sectors.byCategory.values()].sort((a, b) => b.multiple - a.multiple || bySlugAsc(a.category, b.category)),
-    rows: board.map((r) => ({
-      rank: r.rank,
-      slug: r.slug,
-      name: r.name,
-      category: r.category,
-      chains: r.chains,
-      tvl_usd: r.tvl_usd,
-      change_7d: r.change_7d,
-      listed_at: r.listed_at,
-      age_days: r.age_days,
-      implied_value_usd: r.implied_value_usd,
-      base_value_usd: r.base_value_usd,
-      sector_comps: r.sector_comps,
-      tier: r.tier,
-      watchlist: r.watchlist,
-      risk: r.risk,
-      farm_chain: r.farm_chain,
-      sector_multiple: r.model.sector_multiple,
-      momentum: r.model.momentum,
-      endurance: r.model.endurance,
-      reach: r.model.reach,
-      farm: r.farm,
-      farm_steps: r.farm_steps,
-    })),
+    rows: board.map(toRadarRow),
     live,
   };
   return { board, radar };
