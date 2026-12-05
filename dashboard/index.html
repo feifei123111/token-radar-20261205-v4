@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightwatch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="scope" aria-hidden="true"><span class="blip"></span></div>
+  <div class="title-block">
+    <p class="kicker">NIGHTWATCH RADAR · MODEL <span id="model-version">—</span> · SNAPSHOT <span id="as-of">—</span></p>
+    <h1>Pre-token protocols, ranked by what their token would be worth.</h1>
+  </div>
+</header>
+
+<dl class="kpis" id="stats" aria-label="Coverage"></dl>
+
+<p class="formula">implied value = TVL × <b>sector multiple</b> × <b>momentum</b> × <b>endurance</b> × <b>reach</b></p>
+
+<details class="method">
+  <summary>Method &amp; Backtest — how each number is made, and how the page checks itself</summary>
+  <p class="method-lede">Every protocol in the sealed snapshot that records no token and is not a wrapped, staked or bridged product, priced from the listed protocols in its own sector and ranked by implied value — with the farm plan for each one, and what that plan costs to run: the capital it ties up and the network fees it burns, priced on the protocol's cheapest chain. Beside each value sits a risk score, 0 to 100, read from the same snapshot figures.</p>
+  <div class="factors">
+    <article>
+      <h2>Sector multiple</h2>
+      <p>The median market cap ÷ TVL of the listed protocols in the same category — what the market pays for a dollar of TVL in that line of business. Each comp is winsorized to [0.01, 2.0], the median is shrunk toward the market median with six phantom peers, and the result is clamped to [0.06, 1.00].</p>
+    </article>
+    <article>
+      <h2>Momentum</h2>
+      <p>1 + 0.30 · tanh(7-day TVL change ÷ 40). A hot week adds at most about 30%; a bad week costs at most about 30%. A spike is evidence, never a verdict.</p>
+    </article>
+    <article>
+      <h2>Endurance</h2>
+      <p>0.72 rising to 1.20 on a log curve over five years run with no token. Holding TVL for years with no token to bribe users is the strongest signal in the file; the curve saturates, so mere age stops paying. An unknown listing date scores at the snapshot's median age.</p>
+    </article>
+    <article>
+      <h2>Reach</h2>
+      <p>+1% per extra chain beyond the first, capped at +12%. Distribution is worth something — a little, not a lot.</p>
+    </article>
+  </div>
+  <p class="risk-strip"><b>Risk score 0–100.</b> A warning beside the value, never a second ranking: chain spread (one chain only leans on that chain alone), the week's move (a violent swing, or no weekly figure at all), TVL depth against the $50M floor, track record (young, or no listing date), and sector evidence (a multiple read from one comp, or from none). Every part is a number from the snapshot record, and the detail view shows all five, so a score can be checked, not just believed. Under 30 is LOW, 30–54 MODERATE, 55 and up HIGH.</p>
+  <h3 class="method-h">Sector multiples read from the snapshot's listed protocols</h3>
+  <div id="sector-table"></div>
+  <p class="econ-note"><b>Farm economics.</b> Every row carries its plan's budget, computed from the same record as its steps: capital from the protocol's TVL band, a holding window from its age, and the network fees of every action the plan asks for — setup, the core and depth actions, one qualifying action a week, and the exit — priced by the protocol's cheapest chain's fee class (Ethereum mainnet about $10 an action, Solana under $0.10, the low-fee chains about $1, anything else about $2). A protocol on Ethereum and Base is farmed on Base. Sort the board by <b>Farm fees</b> to read the board cheapest-first; open a protocol to see its budget beside its plan.</p>
+  <p class="econ-note"><b>Backtest.</b> The page carries the model with it: it recomputes every row's implied value from the snapshot figures in data.js and compares it with board.json, and the detail view prints the verdict for the row you open — the green line under the factor bars. A page that disagrees with its own board says so instead of hiding it.</p>
+</details>
+
+<section class="controls" aria-label="Board controls">
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-seg="board" class="on">Ranked board</button>
+    <button role="tab" data-seg="watch">Watchlist</button>
+    <button role="tab" data-seg="early">Early finds</button>
+    <button role="tab" data-seg="live">Already live</button>
+  </div>
+  <label class="ctl">Search <input id="q" type="search" placeholder="name or slug"></label>
+  <label class="ctl">Category <select id="cat"><option value="">All categories</option></select></label>
+  <label class="ctl">Chain <select id="chain"><option value="">All chains</option></select></label>
+  <label class="ctl">Tier <select id="tier"><option value="">All tiers</option><option value="PRIME">PRIME</option><option value="STRONG">STRONG</option><option value="WATCH">WATCH</option><option value="EARLY">EARLY</option></select></label>
+  <label class="ctl">Risk <select id="risk"><option value="">All risk</option><option value="LOW">LOW</option><option value="MODERATE">MODERATE</option><option value="HIGH">HIGH</option></select></label>
+  <p class="showing" id="showing"></p>
+</section>
+
+<main id="board" aria-live="polite"></main>
+
+<footer class="foot" id="foot"></footer>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Protocol detail"></aside>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
