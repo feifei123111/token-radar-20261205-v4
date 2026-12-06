@@ -21,30 +21,29 @@
 
 <details class="method">
   <summary>Method &amp; Backtest — how each number is made, and how the page checks itself</summary>
-  <p class="method-lede">Every protocol in the sealed snapshot that records no token and is not a wrapped, staked or bridged product, priced from the listed protocols in its own sector and ranked by implied value — with the farm plan for each one, and what that plan costs to run: the capital it ties up and the network fees it burns, priced on the protocol's cheapest chain. Beside each value sits a risk score, 0 to 100, read from the same snapshot figures.</p>
+  <p class="method-lede">Every protocol in the sealed snapshot that records no token and is not a wrapped, staked or bridged product, priced from its own sector's listed protocols and ranked by implied value — with the farm plan for each one, and what that plan costs to run: the capital it ties up and the network fees it burns, priced on the protocol's cheapest chain. Beside each value sits a risk score, 0 to 100, read from the same snapshot figures.</p>
   <div class="factors">
     <article>
       <h2>Sector multiple</h2>
-      <p>The median market cap ÷ TVL of the listed protocols in the same category — what the market pays for a dollar of TVL in that line of business. Each comp is winsorized to [0.01, 2.0], the median is shrunk toward the market median with six phantom peers, and the result is clamped to [0.06, 1.00].</p>
+      <p>The median market cap ÷ TVL of the listed protocols in the same category — what the market pays for a dollar of TVL there. (Guards: winsorize, shrink, clamp — see the methodology.)</p>
     </article>
     <article>
       <h2>Momentum</h2>
-      <p>1 + 0.30 · tanh(7-day TVL change ÷ 40). A hot week adds at most about 30%; a bad week costs at most about 30%. A spike is evidence, never a verdict.</p>
+      <p>1 + 0.30 · tanh(7-day TVL change ÷ 40) — at most ±30% from one week. A spike is evidence, never a verdict.</p>
     </article>
     <article>
       <h2>Endurance</h2>
-      <p>0.72 rising to 1.20 on a log curve over five years run with no token. Holding TVL for years with no token to bribe users is the strongest signal in the file; the curve saturates, so mere age stops paying. An unknown listing date scores at the snapshot's median age.</p>
+      <p>0.72 rising to 1.20 on a log curve over five years run with no token. Holding TVL for years with no token to bribe users is the strongest signal in the file; the curve saturates, so mere age stops paying.</p>
     </article>
     <article>
       <h2>Reach</h2>
       <p>+1% per extra chain beyond the first, capped at +12%. Distribution is worth something — a little, not a lot.</p>
     </article>
   </div>
-  <p class="risk-strip"><b>Risk score 0–100.</b> A warning beside the value, never a second ranking: chain spread (one chain only leans on that chain alone), the week's move (a violent swing, or no weekly figure at all), TVL depth against the $50M floor, track record (young, or no listing date), and sector evidence (a multiple read from one comp, or from none). Every part is a number from the snapshot record, and the detail view shows all five, so a score can be checked, not just believed. Under 30 is LOW, 30–54 MODERATE, 55 and up HIGH.</p>
+  <p class="risk-strip"><b>Risk score 0–100.</b> A warning beside the value, never a second ranking: chain spread (one chain only leans on that chain alone), the week's move (a violent swing, or no weekly figure at all), TVL depth against the $50M floor, track record (young, or no listing date), and sector evidence (a multiple read from one comp, or from none). Under 30 is LOW, 30–54 MODERATE, 55 and up HIGH.</p>
   <h3 class="method-h">Sector multiples read from the snapshot's listed protocols</h3>
   <div id="sector-table"></div>
-  <p class="econ-note"><b>Farm economics.</b> Every row carries its plan's budget, computed from the same record as its steps: capital from the protocol's TVL band, a holding window from its age, and the network fees of every action the plan asks for — setup, the core and depth actions, one qualifying action a week, and the exit — priced by the protocol's cheapest chain's fee class (Ethereum mainnet about $10 an action, Solana under $0.10, the low-fee chains about $1, anything else about $2). A protocol on Ethereum and Base is farmed on Base. Sort the board by <b>Farm fees</b> to read the board cheapest-first; open a protocol to see its budget beside its plan.</p>
-  <p class="econ-note"><b>Backtest.</b> The page carries the model with it: it recomputes every row's implied value from the snapshot figures in data.js and compares it with board.json, and the detail view prints the verdict for the row you open — the green line under the factor bars. A page that disagrees with its own board says so instead of hiding it.</p>
+  <p class="econ-note"><b>Farm economics.</b> Every row carries its plan's budget, from the same record as its steps: capital from the protocol's TVL band, a holding window from its age, and the network fees of every action the plan asks for — setup, the core and depth actions, one qualifying action a week, and the exit — priced by its cheapest chain's fee class (Ethereum mainnet about $10 an action, Solana under $0.10, the low-fee chains about $1, anything else about $2). A protocol on Ethereum and Base is farmed on Base. Sort the board by <b>Fees</b> to read the board cheapest-first; open a protocol to see its budget beside its plan.</p>
   <p class="econ-note" id="backtest-note"></p>
 </details>
 

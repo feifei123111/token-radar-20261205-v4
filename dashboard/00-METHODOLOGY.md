@@ -17,6 +17,8 @@ The 128 listed protocols with a usable cap-to-TVL ratio are halved inside each c
 
 A fitted challenger was run against this read and rejected. A log-space ridge on the same 128 comps (log cap on log TVL, sector effects, momentum, log age, log chains; β on TVL 0.51, sector effects shrunk to ±0.03) priced the centre a touch tighter — median error 89.1% against 90.5% (sector split), 89.8% against 93.1% (TVL-alternating) — but ranked worse in both: rank correlation 0.33 against 0.40, 0.27 against 0.38. It also compresses the board's top (Steakhouse $1.57B → $86M). The ranking is the product, so the shrunk median stays: fitted is not the same as better.
 
+A second challenger, fitted the same way, also lost. A log-space Huber fit of the endurance and reach factors alone — momentum dropped as too noisy to identify, the sector multiple still the pricing core — priced the centre a touch tighter (median error 89.6% / 93.0% across the two splits) and even ranked a touch better on the sector split (0.41 vs 0.40), but lost the TVL split (0.37 vs 0.38) and its exponents flip sign across folds (endurance +2.7 / −1.5 on the two directions of one split). An L1 fit did the same (0.41 / 0.36) and shrank Steakhouse below half its shipped value ($0.76B). Three fitted reads, one conclusion: the snapshot cannot identify factor exponents, so the factors stay fixed and bounded.
+
 ## Risk score (0–100; never moves the ranking)
 
 Five parts from the snapshot record: chain spread (1 chain +20, 2 +8); 7-day move (|change| × 0.3 capped at 100%, +12 unreported); TVL depth (<$10M +15, <$25M +10, <$50M +5); track record (no date +8, <90d +8, <180d +4); sector evidence (0 comps +7, 1 comp +3). Bands: <30 LOW, 30–54 MODERATE, 55+ HIGH; all five shown per row.
