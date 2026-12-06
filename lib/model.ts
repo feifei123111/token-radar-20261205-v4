@@ -343,6 +343,117 @@ export interface RadarRow {
   farm_steps: string[];
 }
 
+/** One position in a built portfolio: a ranked row, at its own plan's size. */
+export interface PortfolioPosition {
+  slug: string;
+  name: string;
+  rank: number;
+  category: string | null;
+  /** The principal the position's own farm plan ties up (returned on exit). */
+  allocation_usd: number;
+  fees_usd: number;
+  minutes_per_week: number;
+  implied_value_usd: number;
+  risk_score: number;
+  verdict: Verdict;
+}
+
+/** One capital tier's built portfolio: the positions the builder picked, and their totals. */
+export interface PortfolioTier {
+  capital_usd: number;
+  /** No position's risk score may exceed this; the tier's posture, stated on the page. */
+  risk_cap: number;
+  /** Whether a HIGH-RISK verdict may appear at all (and then only once). */
+  high_risk_allowed: boolean;
+  positions: PortfolioPosition[];
+  /** Names the breadth rebuild dropped, in drop order: the page names them rather than hiding them. */
+  dropped: string[];
+  allocated_usd: number;
+  fees_usd: number;
+  minutes_per_week: number;
+  implied_value_usd: number;
+  /** The positions' risk scores, weighted by the principal each ties up, one decimal. */
+  blended_risk: number;
+}
+
+/** The three capital tiers the portfolio builder answers for, smallest first. */
+const PORTFOLIO_TIERS = [
+  { capital: 500, riskCap: 40, highRisk: false },
+  { capital: 1000, riskCap: 54, highRisk: false },
+  { capital: 2500, riskCap: 100, highRisk: true },
+] as const;
+
+/**
+ * The portfolio builder: for one capital tier, the four or five farm plans a
+ * reader with that much principal should run together. Candidates are read in
+ * implied-value-per-fee order (rank breaks a tie) and taken greedily while the
+ * tier's caps hold: a plan's own fees at most 8% of the capital, all fees at
+ * most 12%, the principal the plans tie up at most the capital itself, at most
+ * two plans per category, no risk score above the tier's cap, and a HIGH-RISK
+ * verdict only where the tier allows one, and then only one. If the principal
+ * cap strands a tier below four positions — two $250 plans eat a $500 tier
+ * whole — the builder drops its dearest position (the lowest value-per-fee of
+ * the joint-largest) and rebuilds, up to three drops: breadth beats one more
+ * whale. Pure arithmetic on the board's own rows; it moves no number.
+ */
+export function buildPortfolios(rows: RadarRow[]): PortfolioTier[] {
+  const byValuePerFee = [...rows].sort((a, b) =>
+    b.implied_value_usd / b.farm.fees_usd - a.implied_value_usd / a.farm.fees_usd || a.rank - b.rank);
+  const build = (tier: (typeof PORTFOLIO_TIERS)[number], banned: Set<string>): PortfolioPosition[] => {
+    const picked: PortfolioPosition[] = [];
+    const perCategory = new Map<string, number>();
+    let fees = 0;
+    let allocated = 0;
+    let highRisk = 0;
+    for (const r of byValuePerFee) {
+      if (picked.length >= 5) break;
+      if (banned.has(r.slug) || r.risk.score > tier.riskCap) continue;
+      if (r.farm.fees_usd > 0.08 * tier.capital || fees + r.farm.fees_usd > 0.12 * tier.capital) continue;
+      if (allocated + r.farm.capital_usd > tier.capital) continue;
+      const cat = r.category ?? '';
+      if ((perCategory.get(cat) ?? 0) >= 2) continue;
+      if (r.verdict === 'HIGH-RISK' && (!tier.highRisk || highRisk >= 1)) continue;
+      picked.push({
+        slug: r.slug, name: r.name, rank: r.rank, category: r.category,
+        allocation_usd: r.farm.capital_usd, fees_usd: r.farm.fees_usd,
+        minutes_per_week: r.farm.minutes_per_week, implied_value_usd: r.implied_value_usd,
+        risk_score: r.risk.score, verdict: r.verdict,
+      });
+      perCategory.set(cat, (perCategory.get(cat) ?? 0) + 1);
+      fees += r.farm.fees_usd;
+      allocated += r.farm.capital_usd;
+      if (r.verdict === 'HIGH-RISK') highRisk += 1;
+    }
+    return picked;
+  };
+  return PORTFOLIO_TIERS.map((tier) => {
+    const banned = new Set<string>();
+    const dropped: string[] = [];
+    let positions = build(tier, banned);
+    while (positions.length < 4 && dropped.length < 3 && positions.length > 0) {
+      const dearest = [...positions].sort((a, b) =>
+        b.allocation_usd - a.allocation_usd ||
+        a.implied_value_usd / a.fees_usd - b.implied_value_usd / b.fees_usd)[0]!;
+      banned.add(dearest.slug);
+      dropped.push(dearest.name);
+      positions = build(tier, banned);
+    }
+    const allocated = positions.reduce((n, p) => n + p.allocation_usd, 0);
+    return {
+      capital_usd: tier.capital,
+      risk_cap: tier.riskCap,
+      high_risk_allowed: tier.highRisk,
+      positions,
+      dropped,
+      allocated_usd: allocated,
+      fees_usd: Math.round(positions.reduce((n, p) => n + p.fees_usd, 0) * 100) / 100,
+      minutes_per_week: positions.reduce((n, p) => n + p.minutes_per_week, 0),
+      implied_value_usd: positions.reduce((n, p) => n + p.implied_value_usd, 0),
+      blended_risk: allocated === 0 ? 0 : Math.round((positions.reduce((n, p) => n + p.risk_score * p.allocation_usd, 0) / allocated) * 10) / 10,
+    };
+  });
+}
+
 /** A listed protocol: it already trades, so the page shows the market's own value, not a model's. */
 export interface LiveRow {
   slug: string;
@@ -383,6 +494,7 @@ export interface RadarData {
   rows: RadarRow[];
   live: LiveRow[];
   backtest: BacktestInfo;
+  portfolios: PortfolioTier[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -1082,6 +1194,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     live,
     backtest: backtestOf(snapshot),
   };
+  radar.portfolios = buildPortfolios(radar.rows);
   return { board, radar };
 }
 
